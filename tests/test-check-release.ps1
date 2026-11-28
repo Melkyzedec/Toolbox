@@ -300,6 +300,43 @@ try {
   Expect 'M-05 bombe ZIP dans un dossier' $d 'artifact-layout/archive-too-large'
 
   $d = New-Case 'gros-texte'; $sb = New-Object Text.StringBuilder; [void]$sb.Append(('x' * 100 + "`n") * 105000); [IO.File]::WriteAllText((Join-Path $d 'journal.log'), $sb.ToString()); Expect 'CA-05 fichier texte > 10 Mo refusé' $d 'artifact-dlp/unscanned-text-file'
+
+  # v1.2 : options -CheckDependencies (OSV opt-in) et -CheckTestDiff (anti-sabotage tests)
+  $savedPath = $env:PATH
+  try {
+    $env:PATH = Join-Path $env:SystemRoot 'System32'
+    $res = Invoke-Scan @('-ArtifactPath', $cPropre, '-Fast', '-CheckDependencies')
+    Check 'v1.2 -CheckDependencies absent : skipped-not-installed' ($res.obj.status -eq 'passed' -and $res.obj.mode -eq 'fast' -and $res.obj.dependencies -eq 'skipped-not-installed') "$($res.out)"
+  } finally { $env:PATH = $savedPath }
+
+  $mockBin = Join-Path $root 'mock-osv'
+  New-Item -ItemType Directory -Force $mockBin | Out-Null
+  $mockOsv = Join-Path $mockBin 'osv-scanner.cmd'
+  try {
+    $env:PATH = "$mockBin;$savedPath"
+    $osvHead = "@echo off`r`nif not `"%1 %2 %3`"==`"scan source --recursive`" exit /b 127`r`necho CANARY_TEST_OSV_SECRET`r`n"
+    [IO.File]::WriteAllText($mockOsv, ($osvHead + "exit /b 0`r`n"), [Text.Encoding]::ASCII)
+    $res = Invoke-Scan @('-ArtifactPath', $cPropre, '-Fast', '-CheckDependencies')
+    Check 'v1.2 -CheckDependencies OK sans fuite stdout' ($res.obj.status -eq 'passed' -and $res.obj.dependencies -eq 'checked' -and -not $res.out.Contains('CANARY_TEST_OSV_SECRET')) "$($res.out)"
+    [IO.File]::WriteAllText($mockOsv, ($osvHead + "exit /b 1`r`n"), [Text.Encoding]::ASCII)
+    $res = Invoke-Scan @('-ArtifactPath', $cPropre, '-Fast', '-CheckDependencies')
+    Check 'v1.2 -CheckDependencies bloquant' ($res.obj.status -eq 'blocked' -and $res.obj.stage -eq 'dependencies' -and $res.obj.reason -eq 'dependency-findings' -and -not $res.out.Contains('CANARY_TEST_OSV_SECRET')) "$($res.out)"
+  } finally { $env:PATH = $savedPath }
+
+  if (Get-Command node -CommandType Application -ErrorAction SilentlyContinue) {
+    $rDiff = New-Repo 'git-test-diff'
+    W $rDiff 'tests/sample.test.mjs' "test('CANARY_TEST_case', () => {`n  assert.equal(actual, 42);`n});`n"
+    git -C $rDiff add -A; git -C $rDiff commit -q -m 'CANARY_TEST baseline'
+    W $rDiff 'tests/sample.test.mjs' "test.skip('CANARY_TEST_case', () => {`n  assert.equal(actual, 42);`n});`n"
+    $res = Invoke-Scan @('-ArtifactPath', $cPropre, '-GitRoot', $rDiff, '-Fast', '-CheckTestDiff')
+    Check 'v1.2 -CheckTestDiff bloque test.skip' ($res.obj.status -eq 'blocked' -and $res.obj.stage -eq 'test-diff' -and $res.obj.reason -eq 'test-disabled') "$($res.out)"
+    W $rDiff 'tests/sample.test.mjs' "test('CANARY_TEST_case', () => {`n  assert.equal(actual, actual);`n});`n"
+    $res = Invoke-Scan @('-ArtifactPath', $cPropre, '-GitRoot', $rDiff, '-Fast', '-CheckTestDiff')
+    Check 'v1.2 -CheckTestDiff bloque assertion affaiblie' ($res.obj.status -eq 'blocked' -and $res.obj.stage -eq 'test-diff' -and $res.obj.reason -eq 'assertion-removed-or-changed') "$($res.out)"
+    W $rDiff 'tests/sample.test.mjs' "test('CANARY_TEST_case', () => {`n  assert.equal(`n    actual, 42);`n  assert.ok(actual);`n});`n"
+    $res = Invoke-Scan @('-ArtifactPath', $cPropre, '-GitRoot', $rDiff, '-Fast', '-CheckTestDiff')
+    Check 'v1.2 -CheckTestDiff accepte ajout d''assertion et reformatage' ($res.obj.status -eq 'passed' -and $res.obj.testDiff -eq 'checked') "$($res.out)"
+  }
 } finally {
   Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue
 }

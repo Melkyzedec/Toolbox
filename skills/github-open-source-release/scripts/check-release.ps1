@@ -1,7 +1,9 @@
 param(
     [Parameter(Mandatory = $true)][string]$ArtifactPath,
     [string]$GitRoot,
-    [switch]$Fast
+    [switch]$Fast,
+    [switch]$CheckDependencies,
+    [switch]$CheckTestDiff
 )
 
 $ErrorActionPreference = 'Stop'
@@ -395,6 +397,18 @@ function Invoke-ArtifactScan {
     } finally { $archive.Dispose() }
 }
 
+function Get-FileSha256 {
+    param([string]$Path)
+
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try {
+            return [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '')
+        } finally { $stream.Dispose() }
+    } finally { $sha256.Dispose() }
+}
+
 function Get-ArtifactEvidence {
     param($Item)
 
@@ -404,7 +418,7 @@ function Get-ArtifactEvidence {
         if (!$files.Count) { throw 'empty-artifact' }
         $manifest = foreach ($file in $files) {
             $relative = $file.FullName.Substring($Item.FullName.Length).TrimStart([char[]]'/\')
-            [pscustomobject]@{ path = $relative.Replace('\', '/'); sha256 = (Get-FileHash -LiteralPath $file.FullName).Hash }
+            [pscustomobject]@{ path = $relative.Replace('\', '/'); sha256 = (Get-FileSha256 $file.FullName) }
         }
         $sha256 = [Security.Cryptography.SHA256]::Create()
         try {
@@ -422,7 +436,7 @@ function Get-ArtifactEvidence {
         $files = @($archive.Entries | Where-Object { $_.Name }).Count
     } finally { $archive.Dispose() }
     if (!$files) { throw 'empty-artifact' }
-    return @{ sha256 = (Get-FileHash -LiteralPath $Item.FullName).Hash; files = $files; kind = 'zip' }
+    return @{ sha256 = (Get-FileSha256 $Item.FullName); files = $files; kind = 'zip' }
 }
 
 function Resolve-GitleaksScanner {
@@ -458,6 +472,27 @@ function Invoke-SecretScan {
     $code = Invoke-NativeQuiet -FilePath $scanner -ArgumentList $allArgs
     if ($code -eq 23) { throw 'secret-pattern' }
     if ($code -ne 0) { throw 'scanner-error' }
+}
+
+function Invoke-DependencyScan {
+    param([System.IO.FileSystemInfo]$Artifact, [string]$SourceRoot)
+
+    $osv = Get-Command osv-scanner -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$osv) { return 'skipped-not-installed' }
+    if ($Artifact.PSIsContainer) {
+        $target = $Artifact.FullName
+    } elseif ($SourceRoot) {
+        $target = (Get-Item -LiteralPath $SourceRoot -Force).FullName
+    } else {
+        throw 'dependency-source-required'
+    }
+    $code = Invoke-NativeQuiet -FilePath $osv.Source -ArgumentList @(
+        'scan', 'source', '--recursive', '--no-call-analysis=go', '--', $target
+    )
+    if ($code -eq 0) { return 'checked' }
+    if ($code -eq 128) { return 'no-packages' }
+    if ($code -eq 1) { throw 'dependency-findings' }
+    throw 'dependency-scanner-error'
 }
 
 # Read-only git calls on a candidate repository: never let its configuration start a helper program.
@@ -523,16 +558,33 @@ try {
         $gitHistory = 'checked'
     }
 
+    $checks = [ordered]@{}
+    if ($CheckDependencies) {
+        $stage = 'dependencies'
+        $checks.dependencies = Invoke-DependencyScan -Artifact $artifact -SourceRoot $GitRoot
+    }
+    if ($CheckTestDiff) {
+        $stage = 'test-diff'
+        $testRoot = if ($GitRoot) { (Get-Item -LiteralPath $GitRoot -Force).FullName } else { (Get-Location).ProviderPath }
+        $code = Invoke-NativeQuiet -FilePath 'node' -ArgumentList @((Join-Path $PSScriptRoot 'check-test-diff.mjs'), $testRoot)
+        if ($code -eq 1) { throw 'test-disabled' }
+        if ($code -eq 2) { throw 'assertion-removed-or-changed' }
+        if ($code -ne 0) { throw 'test-diff-unavailable' }
+        $checks.testDiff = 'checked'
+    }
+
     $stage = 'artifact-integrity'
     if ((Get-ArtifactEvidence (Get-Item -LiteralPath $ArtifactPath -Force)).sha256 -ne $evidence.sha256) {
         throw 'artifact-changed'
     }
     # 'full' only when the Git history was checked too; without -GitRoot the result is partial.
     $scanMode = if ($Fast) { 'fast' } elseif ($gitHistory -eq 'checked') { 'full' } else { 'partial' }
-    [pscustomobject]@{
+    $summary = [ordered]@{
         status = 'passed'; mode = $scanMode; fastMode = [bool]$Fast; artifact = $evidence.kind
         files = $evidence.files; sha256 = $evidence.sha256; gitHistory = $gitHistory
-    } | ConvertTo-Json -Compress
+    }
+    foreach ($key in $checks.Keys) { $summary[$key] = $checks[$key] }
+    [pscustomobject]$summary | ConvertTo-Json -Compress
 } catch {
     $knownReasons = @(
         'secret-pattern', 'dlp-private-path', 'dlp-pii', 'sast-invisible-unicode',
@@ -541,7 +593,9 @@ try {
         'archive-too-large', 'archive-too-deep', 'missing-policy', 'scanner-unavailable',
         'scanner-error', 'invalid-or-shallow-git', 'invalid-git-root',
         'project-scan-exceptions', 'git-files-unavailable', 'git-history-unavailable',
-        'git-personal-email', 'artifact-changed', 'unscannable-archive', 'unscanned-text-file', 'sast-homoglyph', 'hardcoded-credential'
+        'git-personal-email', 'artifact-changed', 'unscannable-archive', 'unscanned-text-file', 'sast-homoglyph', 'hardcoded-credential',
+        'dependency-source-required', 'dependency-findings', 'dependency-scanner-error',
+        'test-disabled', 'assertion-removed-or-changed', 'test-diff-unavailable'
     )
     $msg = [string]$_.Exception.Message
     $reason = if ($knownReasons -contains $msg) { $msg } else { 'check-unavailable-or-invalid-input' }

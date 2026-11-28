@@ -77,7 +77,7 @@ Règles strictes : n'exécute aucun script téléchargé à la volée, n'écris 
 
 ### Claude Desktop (Import `.zip`)
 
-1. Téléchargez les archives individuelles `<nom-skill>-claude-desktop.zip` et `SHA256SUMS.txt` depuis la section **[Releases](https://github.com/Melkyzedec/Toolbox/releases)** du dépôt (ou générez-les localement avec `python -B ./scripts/package-skills.py --out ./dist/v1.1.0`).
+1. Téléchargez les archives individuelles `<nom-skill>-claude-desktop.zip` et `SHA256SUMS.txt` depuis la section **[Releases](https://github.com/Melkyzedec/Toolbox/releases)** du dépôt (ou générez-les localement avec `python -B ./scripts/package-skills.py --out ./dist/v1.2.0`).
 2. Vérifiez l'empreinte SHA-256 avant import (`Get-FileHash <archive>.zip -Algorithm SHA256` sous PowerShell ou `sha256sum -c SHA256SUMS.txt`).
 3. Dans **Claude Desktop**, activez *Code execution and file creation* (**Settings > Capabilities**), ouvrez **Customize > Skills > Add skill > Upload a skill** et importez chaque archive `.zip`.
 
@@ -98,6 +98,9 @@ Le script de vérification [`skills/github-open-source-release/scripts/check-rel
 2. **`artifact-dlp` :** blocage déterministe des chemins machine privés Windows/Unix et des PII (IBAN, NIR, téléphones, e-mails personnels). Les fixtures de test restent possibles **par valeur** : un chemin ou un jeton qui contient lui-même `CANARY_TEST_`, une adresse sur un domaine réservé (`@example.test`, `.example`, `.invalid`). Le marqueur n'exempte jamais une ligne entière ; un IBAN, un NIR ou un numéro fictif se construit à l'exécution.
 3. **`artifact-sast` (`Skill-Scanner`) :** détection des caractères Unicode invisibles ou Bidi (*Trojan Source*) et des patterns d'exécution distante ou obfusquée, sans aucune exemption hors des lignes marquées `CANARY_TEST_` sous `tests/fixtures/`.
 4. **`artifact-secrets` & `git-secrets` :** détection Gitleaks sur l'arbre, les archives et l'historique Git complet (`--all --full-history`).
+5. **Options complémentaires (activables par commutateur) :**
+   - **`-CheckDependencies` :** lance `osv-scanner scan source --recursive` si `osv-scanner` est installé dans le `PATH` (retourne `dependencies: "skipped-not-installed"` sinon, sans bloquer hors installation).
+   - **`-CheckTestDiff` :** invoque `scripts/check-test-diff.mjs` (Node.js stdlib) sur les diffs Git indexés et non indexés des fichiers de test pour bloquer tout marqueur de désactivation ajouté (`.skip`, `.only`, `xit`, `xdescribe`, `@unittest.skip`, `@pytest.mark.skip`, Pester `-Skip`) ainsi que toute suppression ou affaiblissement d'assertion existante.
 
 ### Prérequis
 - **Windows PowerShell 5.1** ou **PowerShell 7+ (`pwsh`)**
@@ -128,6 +131,7 @@ Le script retourne un résumé JSON strict (`status: "passed"` avec `mode`, `sha
 ```bash
 python -B ./scripts/test_packaging.py -v
 python -B ./skills/kanban-tasks/scripts/test_kanban.py -v
+node --test ./tests/test-check-test-diff.mjs
 pwsh -NoProfile -File ./tests/test-check-release.ps1 -Gitleaks <chemin-de-gitleaks>
 pwsh -NoProfile -File ./tests/test-mutation-check.ps1
 ```

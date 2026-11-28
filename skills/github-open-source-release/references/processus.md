@@ -19,7 +19,7 @@ flowchart TB
     end
 
     subgraph P3["3. Porte Deterministe (check-release.ps1)"]
-        FAST["Mode -Fast en boucle dev / pre-commit\n(mode: fast, gitHistory: skipped-fast)"]
+        FAST["Mode -Fast en boucle dev / pre-commit\n(mode: fast, gitHistory: skipped-fast)\nOptions: -CheckDependencies (OSV) & -CheckTestDiff (anti-sabotage)"]
         FULL["Mode complet avec -GitRoot (obligatoire avant publication)\nInspecte arbre, .zip (prof. 3) + historique Git complet\n-> status: passed, mode: full & SHA-256 exact\n(sans -GitRoot : mode partial, insuffisant)"]
     end
 

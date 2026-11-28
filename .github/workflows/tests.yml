@@ -71,6 +71,10 @@ jobs:
         shell: pwsh
         run: python -B ./skills/kanban-tasks/scripts/test_kanban.py -v
 
+      - name: Run check-test-diff anti-sabotage tests (Node stdlib, 0 USD)
+        shell: pwsh
+        run: node --test ./tests/test-check-test-diff.mjs
+
       - name: Run packaging and manifest validation tests (Python stdlib, 0 USD)
         shell: pwsh
         run: python -B ./scripts/test_packaging.py -v
