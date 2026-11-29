@@ -1,4 +1,6 @@
 import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const repo = process.argv[2] ?? process.cwd();
 const extensions = ['js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx', 'py', 'ps1'];
@@ -119,13 +121,19 @@ function checkPatch(patch) {
   return 0;
 }
 
-try {
-  // Compare against HEAD both ways so an unstaged restoration cannot hide a staged weakening.
-  // Full patch context keeps multiline assertions intact and permits formatting-only changes.
-  const diff = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--text',
-    '--src-prefix=a/', '--dst-prefix=b/', '--unified=2147483647'];
-  process.exitCode = checkPatch(git([...diff, '--cached', 'HEAD', '--', ...testPaths]))
-    || checkPatch(git([...diff, 'HEAD', '--', ...testPaths]));
-} catch {
-  process.exitCode = 3;
+export { readPatch, lex, hasAddedDisable, endOfExpression, assertions, checkPatch };
+
+const isMain = Boolean(process.argv[1]) &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+if (isMain) {
+  try {
+    // Compare against HEAD both ways so an unstaged restoration cannot hide a staged weakening.
+    // Full patch context keeps multiline assertions intact and permits formatting-only changes.
+    const diff = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--text',
+      '--src-prefix=a/', '--dst-prefix=b/', '--unified=2147483647'];
+    process.exitCode = checkPatch(git([...diff, '--cached', 'HEAD', '--', ...testPaths]))
+      || checkPatch(git([...diff, 'HEAD', '--', ...testPaths]));
+  } catch {
+    process.exitCode = 3;
+  }
 }

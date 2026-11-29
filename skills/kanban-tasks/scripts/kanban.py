@@ -137,10 +137,8 @@ class KanbanDriftError(KanbanError):
 def configure_stdio() -> None:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
-            try:
+            with contextlib.suppress(AttributeError, OSError, ValueError):
                 stream.reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                pass
 
 
 def utc_now() -> dt.datetime:
@@ -251,11 +249,11 @@ class BoardLock:
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     self._fd = fd
                     return self
-                except (OSError, BlockingIOError):
+                except (OSError, BlockingIOError) as err:
                     if time.monotonic() >= deadline:
                         raise KanbanError(
                             f"Impossible d'acquérir le verrou {self.lock_path} après {self.timeout:.1f}s"
-                        )
+                        ) from err
                     time.sleep(0.02)
         except Exception:
             os.close(fd)
@@ -4064,7 +4062,8 @@ def _op_toggle_subtask(board_dir: Path, params: dict, checked: bool) -> dict:
         raise KanbanError(f"Sous-tâche introuvable dans {rec['meta']['id']} : {target!r}")
 
     m = CHECKBOX_RE.match(lines[matched["line_idx"]])
-    assert m is not None
+    if m is None:
+        raise KanbanError(f"Format de sous-tâche invalide dans {rec['meta']['id']}")
     lines[matched["line_idx"]] = f"{m.group(1)}{'x' if checked else ' '}{m.group(3)}"
     meta = dict(rec["meta"])
     meta["updated_at"] = format_utc(utc_now())
@@ -5494,10 +5493,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Port {args.port} déjà utilisé ; bascule automatique sur le port {actual_port}.", flush=True)
             print(f"Serveur Kanban interactif prêt sur {url}", flush=True)
             if args.open_browser:
-                try:
+                with contextlib.suppress(OSError, webbrowser.Error):
                     webbrowser.open(url)
-                except Exception:
-                    pass
             try:
                 httpd.serve_forever()
             except KeyboardInterrupt:
