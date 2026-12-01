@@ -3,7 +3,11 @@ param(
     [string]$GitRoot,
     [switch]$Fast,
     [switch]$CheckDependencies,
-    [switch]$CheckTestDiff
+    [switch]$CheckGitleaks,
+    [switch]$CheckTestDiff,
+    [string]$TestDiffBase,
+    [string]$PrivateTermsPath,
+    [string]$HistoryAllowlistPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,6 +59,32 @@ $SastEvalAtobRegex = '(?i)\bev' + 'al\s*\(\s*(?:at' + 'ob|Buffer\.from)\s*\('
 $SastFuncCtorRegex = '(?i)\bnew\s+Func' + 'tion\s*\(\s*["'']return\b|\bFunc' + 'tion\s*\(\s*["'']return\b'
 $SastChildExecB64Regex = '(?i)child_' + 'process\s*\.\s*(?:exec|execSync)\s*\([^\r\n)]*(?:base64|-enc|-EncodedCommand)'
 
+# Commit and tag messages must never credit an assistant as author or helper (MIS-2026-071). Citing an
+# assistant as a tool ("skill pour Claude Desktop", "compatible avec Codex") stays allowed: a credit needs an
+# authorship verb or phrase directly followed by an assistant name. French accents are written as \u escapes.
+$AssistantNamePattern = '(?:claude(?:[ -]?code)?|anthropic|gemini|antigravity|codex|open ?ai|chat ?gpt|gpt-?\d[\w.-]*' +
+    '|(?:github )?copilot|cursor[ -](?:ai|agent)|windsurf|devin|aider|bard|mistral(?: ai)?|llama|deepseek|grok' +
+    '|perplexity|(?:ai|ia) assistant|assistant (?:ia|ai|de code|de codage)|coding assistant|language model' +
+    '|mod\u00e8le de langage|intelligence artificielle|artificial intelligence|ia|ai|llm)\b'
+$AttributionVerbPattern = '(?:co-?)?(?:developed|written|authored|coded|created|built|generated|produced|made|implemented' +
+    '|drafted|programmed|assisted|helped|aided|refactored|designed' +
+    '|d[e\u00e9]velopp[e\u00e9]|cod\u00e9|[e\u00e9]crit|r[e\u00e9]dig[e\u00e9]|g[e\u00e9]n[e\u00e9]r[e\u00e9]|r[e\u00e9]alis[e\u00e9]' +
+    '|cr[e\u00e9]{2}|con[c\u00e7]u|produit|fait|aid[e\u00e9]|assist[e\u00e9]|programm[e\u00e9]|impl[e\u00e9]ment[e\u00e9])(?:e|es|s)?'
+$AttributionPrepPattern = '(?:by|with|using|via|par|avec|gr[a\u00e2]ce\s+[a\u00e0]|[a\u00e0]\s+l[''\u2019]aide\s+d[e''\u2019]' +
+    '|au\s+moyen\s+d[e''\u2019])'
+$AttributionPhrasePattern = '(?:with\s+(?:the\s+)?(?:help|assistance|support)\s+(?:of|from)|thanks\s+to|courtesy\s+of|powered\s+by' +
+    '|avec\s+l[''\u2019]aide\s+d[e''\u2019]|avec\s+le\s+concours\s+d[e''\u2019]|gr[a\u00e2]ce\s+[a\u00e0]|propuls[e\u00e9]e?s?\s+par)'
+# "by Max and Claude" is a credit too; "by Max for Claude users" is not.
+$AttributionTargetPattern = '\s*(?:[^\s,;.]+\s+(?:and|et|&)\s+)?[\[\(\u00ab"''\u201c*_\s]*' +
+    '(?:(?:the|le|la|les|un|une|an?|notre|our|mon|my)\s+|l[''\u2019]\s*)?' + $AssistantNamePattern
+$AttributionPhraseRegex = '(?i)\b(?:' + $AttributionVerbPattern + '\s+' + $AttributionPrepPattern + '|' +
+    $AttributionPhrasePattern + ')' + $AttributionTargetPattern
+# Trailers: Claude-Session, Codex-Run... always; Co-Authored-By and the like when they name an assistant.
+$AttributionTrailerKeyRegex = '(?im)^\s*(?:claude|codex|gemini|openai|copilot|anthropic|chatgpt|antigravity)-[\w-]+\s*:'
+$AttributionTrailerRegex = '(?im)^\s*(?:co-authored-by|co-developed-by|assisted-by|generated-by|generated-with|made-with' +
+    '|helped-by|written-by|authored-by|developed-by|ai-assisted-by|suggested-by|reviewed-by|signed-off-by)\s*:[^\r\n]*'
+$AttributionTrailerValueRegex = '(?i)\b' + $AssistantNamePattern + '|@(?:anthropic|openai)\.com\b'
+
 function Invoke-NativeQuiet {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
@@ -84,6 +114,34 @@ function Invoke-NativeCaptureStdout {
         return @{ exitCode = $LASTEXITCODE; output = $output }
     } finally {
         $ErrorActionPreference = $prev
+    }
+}
+
+# Native output decoded as UTF-8, so accented commit messages are read as written.
+function Invoke-NativeCaptureUtf8 {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string[]]$ArgumentList = @()
+    )
+
+    $previousEncoding = $null
+    try { $previousEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { $previousEncoding = $null }
+    try {
+        return Invoke-NativeCaptureStdout -FilePath $FilePath -ArgumentList $ArgumentList
+    } finally {
+        if ($previousEncoding) { try { [Console]::OutputEncoding = $previousEncoding } catch { } }
+    }
+}
+
+# Throws without echoing the message: the reason alone is reported.
+function Assert-NoAssistantAttribution {
+    param([string]$Text)
+    if (!$Text) { return }
+    if ($Text -match $AttributionPhraseRegex -or $Text -match $AttributionTrailerKeyRegex) {
+        throw 'git-assistant-attribution'
+    }
+    foreach ($trailer in [regex]::Matches($Text, $AttributionTrailerRegex)) {
+        if ($trailer.Value -match $AttributionTrailerValueRegex) { throw 'git-assistant-attribution' }
     }
 }
 
@@ -150,10 +208,12 @@ function Get-ScanText {
 function Assert-SafeEmailsInLine {
     param(
         [string]$Line,
-        [string]$ErrorReason = 'dlp-pii'
+        [string]$ErrorReason = 'dlp-pii',
+        [switch]$History
     )
 
     foreach ($m in [regex]::Matches($Line, $EmailExtractRegex)) {
+        if ($History -and (Test-HistoryAllowed $m.Value)) { continue }
         $localPart = $m.Groups[1].Value
         $domainPart = $m.Groups[2].Value
         # A CANARY_TEST_ local part does not make a real mailbox fictitious: only reserved domains pass.
@@ -179,8 +239,89 @@ function Assert-NoHardcodedCredential {
     }
 }
 
+$script:PrivateTermRegexes = @()
+$script:HistoryAllowlist = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+
+# A history exception is the SHA-256 (hex) of the exact matched value, never the value itself (MIS-2026-072).
+function Get-ValueFingerprint {
+    param([string]$Value)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Value)) | ForEach-Object { $_.ToString('x2') }) }
+    finally { $sha.Dispose() }
+}
+
+function Test-HistoryAllowed {
+    param([string]$Value)
+    if (!$script:HistoryAllowlist.Count) { return $false }
+    return $script:HistoryAllowlist.Contains((Get-ValueFingerprint $Value))
+}
+
+function Resolve-HistoryAllowlist {
+    param([string]$ListPath, [System.IO.FileSystemInfo]$Artifact, [string]$SourceRoot)
+
+    if (!(Test-Path -LiteralPath $ListPath -PathType Leaf)) { throw 'invalid-history-allowlist' }
+    $item = Get-Item -LiteralPath $ListPath -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'invalid-history-allowlist' }
+    $full = $item.FullName
+    if ($Artifact.PSIsContainer -and (Test-PathInsideRoot -RootPath $Artifact.FullName -CandidatePath $full)) {
+        throw 'invalid-history-allowlist'
+    }
+    $gitFull = (Get-Item -LiteralPath $SourceRoot -Force).FullName
+    if (Test-PathInsideRoot -RootPath $gitFull -CandidatePath $full) { throw 'invalid-history-allowlist' }
+    foreach ($line in [IO.File]::ReadAllLines($full, [Text.Encoding]::UTF8)) {
+        $entry = $line.Trim()
+        if (!$entry -or $entry.StartsWith('#')) { continue }
+        if ($entry -notmatch '^[0-9A-Fa-f]{64}$') { throw 'invalid-history-allowlist' }
+        [void]$script:HistoryAllowlist.Add($entry)
+    }
+    if (!$script:HistoryAllowlist.Count) { throw 'invalid-history-allowlist' }
+}
+
+function Test-PathInsideRoot {
+    param([string]$RootPath, [string]$CandidatePath)
+    if (!$RootPath -or !$CandidatePath) { return $false }
+    $r = [IO.Path]::GetFullPath($RootPath).TrimEnd([char[]]'/\') + [IO.Path]::DirectorySeparatorChar
+    $c = [IO.Path]::GetFullPath($CandidatePath)
+    return $c.StartsWith($r, [StringComparison]::OrdinalIgnoreCase) -or ($c.TrimEnd([char[]]'/\') -ieq $r.TrimEnd([char[]]'/\'))
+}
+
+function Resolve-PrivateTermRegexes {
+    param([string]$TermsPath, [System.IO.FileSystemInfo]$Artifact, [string]$SourceRoot)
+
+    if (!(Test-Path -LiteralPath $TermsPath -PathType Leaf)) { throw 'invalid-private-terms' }
+    $item = Get-Item -LiteralPath $TermsPath -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'invalid-private-terms' }
+    $full = $item.FullName
+    if ($Artifact.PSIsContainer -and (Test-PathInsideRoot -RootPath $Artifact.FullName -CandidatePath $full)) {
+        throw 'invalid-private-terms'
+    }
+    if ($SourceRoot -and (Test-Path -LiteralPath $SourceRoot -PathType Container)) {
+        $gitFull = (Get-Item -LiteralPath $SourceRoot -Force).FullName
+        if (Test-PathInsideRoot -RootPath $gitFull -CandidatePath $full) { throw 'invalid-private-terms' }
+    }
+    $rawLines = [IO.File]::ReadAllLines($full, [Text.Encoding]::UTF8)
+    $compiled = [Collections.Generic.List[string]]::new()
+    foreach ($line in $rawLines) {
+        $t = $line.Trim()
+        if (!$t -or $t.StartsWith('#')) { continue }
+        if ($t.Length -lt 3) { throw 'invalid-private-terms' }
+        $esc = [regex]::Escape($t)
+        $compiled.Add("(?i)(?<![A-Za-z0-9_])$esc(?![A-Za-z0-9_])")
+    }
+    if ($compiled.Count -eq 0) { throw 'invalid-private-terms' }
+    return $compiled.ToArray()
+}
+
+function Assert-NoPrivateTermsInLine {
+    param([string]$Line)
+    if (!$Line -or !$script:PrivateTermRegexes.Count) { return }
+    foreach ($rx in $script:PrivateTermRegexes) {
+        if ($Line -match $rx) { throw 'dlp-private-term' }
+    }
+}
+
 function Invoke-DlpCheckOnText {
-    param([string]$Text, [string]$Name)
+    param([string]$Text, [string]$Name, [switch]$History)
 
     foreach ($line in ($Text -split "\r?\n")) {
         if (!$line) { continue }
@@ -193,11 +334,16 @@ function Invoke-DlpCheckOnText {
                 if ($m.Value -inotmatch 'CANARY_TEST_') { throw 'dlp-private-path' }
             }
         }
-        if ($line -match $IbanFrRegex -or $line -match $NirFrRegex -or $line -match $PhoneFrRegex) {
-            throw 'dlp-pii'
+        foreach ($piiRegex in @($IbanFrRegex, $NirFrRegex, $PhoneFrRegex)) {
+            foreach ($m in [regex]::Matches($line, $piiRegex)) {
+                # Only a listed fingerprint, and only in the Git history, exempts a value.
+                if ($History -and (Test-HistoryAllowed $m.Value)) { continue }
+                throw 'dlp-pii'
+            }
         }
-        Assert-SafeEmailsInLine -Line $line -ErrorReason 'dlp-pii'
+        Assert-SafeEmailsInLine -Line $line -ErrorReason 'dlp-pii' -History:$History
         Assert-NoHardcodedCredential -Line $line -Name $Name
+        Assert-NoPrivateTermsInLine -Line $line
     }
 }
 
@@ -298,7 +444,10 @@ function Inspect-ZipArchive {
         $norm = $entry.FullName.Replace('\', '/').TrimEnd('/')
         if (!$entries.Add($norm)) { throw 'duplicate-entry' }
         if (Test-ZipSymlinkEntry $entry) { throw 'linked-entry' }
-        if ($Mode -eq 'dlp') { Assert-SafeEmailsInLine -Line $entry.FullName -ErrorReason 'dlp-pii' }
+        if ($Mode -eq 'dlp') {
+            Assert-SafeEmailsInLine -Line $entry.FullName -ErrorReason 'dlp-pii'
+            Assert-NoPrivateTermsInLine -Line $entry.FullName
+        }
         if (!$entry.Name) { continue }
         $localFiles++
         $Stats.declaredBytes += [int64]$entry.Length
@@ -365,7 +514,10 @@ function Invoke-ArtifactScan {
         foreach ($file in $files) {
             $relative = $file.FullName.Substring($Item.FullName.Length).TrimStart([char[]]'/\').Replace('\', '/')
             # A personal address in a file name is published as surely as one in the file content.
-            if ($Mode -eq 'dlp') { Assert-SafeEmailsInLine -Line $relative -ErrorReason 'dlp-pii' }
+            if ($Mode -eq 'dlp') {
+                Assert-SafeEmailsInLine -Line $relative -ErrorReason 'dlp-pii'
+                Assert-NoPrivateTermsInLine -Line $relative
+            }
             if ($file.Length -le 0) { continue }
             if (Test-ZipMagic ([byte[]](Read-FileHead $file.FullName))) {
                 $archive = Open-ZipFileOrBlock $file.FullName
@@ -495,11 +647,39 @@ function Invoke-DependencyScan {
     throw 'dependency-scanner-error'
 }
 
+function Invoke-GitleaksScan {
+    param([System.IO.FileSystemInfo]$Artifact, [string]$SourceRoot)
+
+    $gl = Get-Command gitleaks -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$gl) { return 'skipped-not-installed' }
+    if ($SourceRoot) {
+        $target = (Get-Item -LiteralPath $SourceRoot -Force).FullName
+        $glArgs = @('git', '--no-banner', '--redact', '--exit-code', '1', $target)
+    } elseif ($Artifact.PSIsContainer) {
+        $target = $Artifact.FullName
+        $glArgs = @('dir', '--no-banner', '--redact', '--exit-code', '1', $target)
+    } else {
+        throw 'gitleaks-source-required'
+    }
+    $code = Invoke-NativeQuiet -FilePath $gl.Source -ArgumentList $glArgs
+    if ($code -eq 0) { return 'checked' }
+    if ($code -eq 1) { throw 'gitleaks-findings' }
+    throw 'gitleaks-scanner-error'
+}
+
 # Read-only git calls on a candidate repository: never let its configuration start a helper program.
 $GitSafeArgs = @('--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false')
 
 $stage = 'artifact-layout'
 try {
+    # A base that would be ignored or read as an option is refused instead of silently narrowing the check.
+    if ($PSBoundParameters.ContainsKey('TestDiffBase')) {
+        $stage = 'test-diff-setup'
+        if (!$CheckTestDiff -or $TestDiffBase -notmatch '^(?!-)[A-Za-z0-9_./~^@{}-]{1,200}\z') {
+            throw 'invalid-test-diff-base'
+        }
+        $stage = 'artifact-layout'
+    }
     $artifact = Get-Item -LiteralPath $ArtifactPath -Force
     $evidence = Get-ArtifactEvidence $artifact
     Invoke-ArtifactScan -Item $artifact -Mode 'layout' | Out-Null
@@ -508,6 +688,20 @@ try {
     $scanner = Resolve-GitleaksScanner
     $config = Join-Path $PSScriptRoot 'release-secrets.toml'
     if (!(Test-Path -LiteralPath $config -PathType Leaf)) { throw 'missing-policy' }
+
+    $checks = [ordered]@{}
+    if ($PrivateTermsPath) {
+        $stage = 'private-terms-setup'
+        $script:PrivateTermRegexes = Resolve-PrivateTermRegexes -TermsPath $PrivateTermsPath -Artifact $artifact -SourceRoot $GitRoot
+        $checks.privateTerms = 'checked'
+    }
+    if ($PSBoundParameters.ContainsKey('HistoryAllowlistPath')) {
+        $stage = 'history-allowlist-setup'
+        # The exceptions only make sense where the history is read: full mode with -GitRoot.
+        if ($Fast -or !$GitRoot -or !$HistoryAllowlistPath) { throw 'invalid-history-allowlist' }
+        Resolve-HistoryAllowlist -ListPath $HistoryAllowlistPath -Artifact $artifact -SourceRoot $GitRoot
+        $checks.historyAllowlist = 'checked'
+    }
 
     $stage = 'artifact-dlp'
     Invoke-ArtifactScan -Item $artifact -Mode 'dlp' | Out-Null
@@ -533,6 +727,15 @@ try {
         foreach ($entry in (($trackedRes.output -join '') -split [char]0)) {
             if ($entry) { Assert-PublicPath $entry }
         }
+        # Every commit message of every ref, plus annotated tag messages, credits no assistant.
+        $stage = 'git-attribution'
+        $attrLogRes = Invoke-NativeCaptureUtf8 -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, '-c', 'i18n.logOutputEncoding=UTF-8', 'log', '--all', '--format=%B'))
+        if ($attrLogRes.exitCode -ne 0) { throw 'git-history-unavailable' }
+        $attrTagRes = Invoke-NativeCaptureUtf8 -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'for-each-ref', 'refs/tags', '--format=%(contents)'))
+        if ($attrTagRes.exitCode -ne 0) { throw 'git-history-unavailable' }
+        foreach ($attrOutput in @($attrLogRes.output, $attrTagRes.output)) {
+            Assert-NoAssistantAttribution -Text (@($attrOutput) -join "`n")
+        }
         $stage = 'git-identity'
         $gitLogRes = Invoke-NativeCaptureStdout -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'log', '--all', '--format=%ae%n%ce%n%B'))
         if ($gitLogRes.exitCode -ne 0) { throw 'git-history-unavailable' }
@@ -546,7 +749,14 @@ try {
         # Everything ever added to the history and every commit message goes through the DLP rules:
         # a path or a personal datum removed later is still published with the history.
         $stage = 'git-dlp'
-        $historyRes = Invoke-NativeCaptureStdout -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'log', '--all', '-p', '-U0', '--no-ext-diff', '--no-textconv', '--no-color', '--format=%B'))
+        # Messages and diffs are read by separate calls, so a message line such as "- item" is never
+        # mistaken for a removed line.
+        $messageRes = Invoke-NativeCaptureStdout -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'log', '--all', '--format=%B'))
+        if ($messageRes.exitCode -ne 0) { throw 'git-history-unavailable' }
+        Invoke-DlpCheckOnText -Text (@($messageRes.output) -join "`n") -History
+        # Merge commits show their diff against each parent: content introduced while resolving a conflict
+        # is published too.
+        $historyRes = Invoke-NativeCaptureStdout -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'log', '--all', '-p', '-U0', '--diff-merges=separate', '--no-ext-diff', '--no-textconv', '--no-color', '--format='))
         if ($historyRes.exitCode -ne 0) { throw 'git-history-unavailable' }
         $added = foreach ($histLine in @($historyRes.output)) {
             $h = [string]$histLine
@@ -554,19 +764,24 @@ try {
             if ($h.StartsWith('-')) { continue }
             if ($h.StartsWith('+')) { $h.Substring(1) } else { $h }
         }
-        Invoke-DlpCheckOnText -Text (@($added) -join "`n")
+        Invoke-DlpCheckOnText -Text (@($added) -join "`n") -History
         $gitHistory = 'checked'
     }
 
-    $checks = [ordered]@{}
     if ($CheckDependencies) {
         $stage = 'dependencies'
         $checks.dependencies = Invoke-DependencyScan -Artifact $artifact -SourceRoot $GitRoot
     }
+    if ($CheckGitleaks) {
+        $stage = 'gitleaks'
+        $checks.gitleaks = Invoke-GitleaksScan -Artifact $artifact -SourceRoot $GitRoot
+    }
     if ($CheckTestDiff) {
         $stage = 'test-diff'
         $testRoot = if ($GitRoot) { (Get-Item -LiteralPath $GitRoot -Force).FullName } else { (Get-Location).ProviderPath }
-        $code = Invoke-NativeQuiet -FilePath 'node' -ArgumentList @((Join-Path $PSScriptRoot 'check-test-diff.mjs'), $testRoot)
+        $testDiffArgs = @((Join-Path $PSScriptRoot 'check-test-diff.mjs'), $testRoot)
+        if ($TestDiffBase) { $testDiffArgs += @('--base', $TestDiffBase) }
+        $code = Invoke-NativeQuiet -FilePath 'node' -ArgumentList $testDiffArgs
         if ($code -eq 1) { throw 'test-disabled' }
         if ($code -eq 2) { throw 'assertion-removed-or-changed' }
         if ($code -ne 0) { throw 'test-diff-unavailable' }
@@ -595,7 +810,10 @@ try {
         'project-scan-exceptions', 'git-files-unavailable', 'git-history-unavailable',
         'git-personal-email', 'artifact-changed', 'unscannable-archive', 'unscanned-text-file', 'sast-homoglyph', 'hardcoded-credential',
         'dependency-source-required', 'dependency-findings', 'dependency-scanner-error',
-        'test-disabled', 'assertion-removed-or-changed', 'test-diff-unavailable'
+        'gitleaks-source-required', 'gitleaks-findings', 'gitleaks-scanner-error',
+        'test-disabled', 'assertion-removed-or-changed', 'test-diff-unavailable',
+        'invalid-private-terms', 'dlp-private-term', 'invalid-test-diff-base', 'git-assistant-attribution',
+        'invalid-history-allowlist'
     )
     $msg = [string]$_.Exception.Message
     $reason = if ($knownReasons -contains $msg) { $msg } else { 'check-unavailable-or-invalid-input' }

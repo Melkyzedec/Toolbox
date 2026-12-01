@@ -80,6 +80,7 @@ Termine toujours par ce bilan structuré, directement exploitable même par un n
 - Pour inspecter du HTML, utilise `html.parser.HTMLParser` plutôt qu'une regex sur `<script>` (signalée par CodeQL).
 - **Honnêteté OS & concurrence :** tout test Windows-only (DPAPI, PowerShell, `win32`, jonctions) exécute un **`SKIP` explicite** hors Windows (jamais un `PASS` silencieux) ; un test de concurrence doit prouver un **chevauchement réel horodaté** des processus (pas un simple délai court qui peut passer séquentiellement).
 - Données fictives uniquement : `CANARY_TEST_` / `@example.test`.
+- **Fuzzing déterministe & Property-Based Testing (`0 token`) :** sur toute fonction de parsing, routage ou sécurité, ajouter un bloc génératif à **graine fixe** (`mulberry32` en JS / `random.Random(seed)` `# noqa: S311` en Python, 0 dépendance ; ou `Hypothesis` via `uvx --with hypothesis` / `fast-check`) vérifiant des invariants absolus sur 200 à 400 entrées pièges (0 crash, 0 fuite canari, liste blanche respectée, idempotence `f(f(x)) == f(x)`).
 
 ---
 

@@ -21,6 +21,7 @@ EXPECTED_SKILLS = [
     "kanban-tasks",
     "mon-standard-skill",
     "qa-hostile-tests",
+    "skill-audit-refonte",
     "test-benchmark-audit",
 ]
 
@@ -128,7 +129,7 @@ class TestManifests(unittest.TestCase):
         self.assertRegex(data["name"], r"^[a-z0-9]+(-[a-z0-9]+)*$")
         self.assertEqual(data["name"], "toolbox")
         self.assertEqual(data["displayName"], "Toolbox")
-        self.assertEqual(data["version"], "1.2.0")
+        self.assertEqual(data["version"], "1.3.0")
         self.assertTrue(isinstance(data.get("description"), str) and data["description"].strip())
         self.assertEqual(data["author"], {"name": "Melkyzedec", "url": "https://github.com/Melkyzedec"})
         self.assertEqual(data["license"], "MIT")
@@ -154,7 +155,7 @@ class TestManifests(unittest.TestCase):
         self.assertRegex(data["name"], r"^[a-z0-9]+(-[a-z0-9]+)*$")
         self.assertEqual(data["name"], "toolbox")
         self.assertEqual(data["displayName"], "Toolbox")
-        self.assertEqual(data["version"], "1.2.0")
+        self.assertEqual(data["version"], "1.3.0")
         self.assertTrue(isinstance(data.get("description"), str) and data["description"].strip())
         self.assertEqual(data["author"], {"name": "Melkyzedec", "url": "https://github.com/Melkyzedec"})
         self.assertEqual(data["homepage"], "https://github.com/Melkyzedec/Toolbox")
@@ -481,6 +482,19 @@ class TestPackagerHardening(unittest.TestCase):
             self.assertEqual(res2.returncode, 0, res2.stderr)
             with zipfile.ZipFile(root / "dist" / "sample-skill-claude-desktop.zip") as zf:
                 self.assertEqual(zf.namelist(), ["sample-skill/SKILL.md"])
+
+    def test_default_skills_dir_works_from_any_cwd(self) -> None:
+        with tempfile.TemporaryDirectory() as other_cwd, tempfile.TemporaryDirectory() as out_dir:
+            res = subprocess.run(
+                [sys.executable, "-B", str(PACKAGER), "--out", out_dir, "--json"],
+                cwd=other_cwd,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"stderr: {res.stderr}\nstdout: {res.stdout}")
+            summary = json.loads(res.stdout)
+            self.assertEqual(summary["count"], len(EXPECTED_SKILLS))
 
 
 if __name__ == "__main__":

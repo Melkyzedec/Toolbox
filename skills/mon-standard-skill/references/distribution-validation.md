@@ -1,0 +1,26 @@
+# Distribution en 3 Zones, Empaquetage et Validation Déterministe
+
+## 1. Cycle de vie en 3 zones & synchronisation multi-outils Windows
+1. **Cycle de rangement en 3 zones (chantier → publication / catalogue personnel) :**
+   - **Chantier :** toute création ou mise à jour démarre dans `<zone-chantier>/<nom>/`.
+   - **Audit préalable des chemins (`0 USD`) :** avant tout déplacement, renommage ou promotion d'une skill entre zones, scanne les scripts, tests, jonctions et configurations pour mettre à jour les références sans rien casser.
+   - **Cartographie puis Promotion :** en fin de chantier (et lors de toute mise à jour modifiant une étape, un mode ou un garde-fou), juste après la validation fonctionnelle / tests (`100 %` PASS) et **avant** la promotion en 3 zones, le scan `check-release.ps1 -Fast` et le calcul des `SHA-256`, génère ou mets à jour `<dossier-skill>/references/processus.md` (selon [conception-securite-dlp.md](conception-securite-dlp.md)). Déploie ensuite la skill dans `<catalogue-personnel>/<nom>/` (catalogue maître) et, si elle est publique, dans `<zone-publication>/<nom>/` (ainsi que `Toolbox/skills/<nom>/`), puis nettoie le sous-dossier terminé de `<zone-chantier>/`.
+2. **Encodage strict :** écris tous les fichiers en **`UTF-8` sans BOM** (vérifie l'absence de caractères corrompus après écriture sous Windows/PowerShell).
+3. **Copies réelles synchronisées :** privilégie des copies réelles identiques (pas de symlinks Windows fragiles dans les dossiers globaux d'outils) entre les répertoires `skills/<nom>/` des assistants ciblés sous `%USERPROFILE%` :
+   - **Antigravity :** dossier global de configuration Antigravity (`config/skills/<nom>/`)
+   - **Claude Code :** dossier global Claude (`skills/<nom>/`)
+   - **Codex :** dossier global Codex (`skills/<nom>/`, uniquement si la synchronisation Codex est demandée et autorisée par les règles de séance)
+4. **Séparation stricte Codex vs Claude Desktop :**
+   - Crée `agents/openai.yaml` (`interface.display_name`, `short_description` de `25–64` caractères, `default_prompt` citant `$<nom>`) **uniquement** dans la copie Codex (`skills/<nom>/agents/openai.yaml`).
+   - **N'inclus jamais** `agents/openai.yaml` dans les copies Antigravity, Claude Code, `Toolbox/skills/` ni dans une archive Claude Desktop (risque de rejet d'import).
+5. **Fusion open source :** une branche issue d'un agent cloud se fusionne en **Squash & merge** sous l'identité `noreply` du mainteneur, sans trailer `Co-authored-by` tiers.
+6. **Archive Claude Desktop (si export ou multi-outils demandé) :**
+   - Génère l'archive `<nom>-claude-desktop.zip` via Python (`zipfile`) avec chemins **POSIX `/`**, contenant un **unique dossier racine `<nom>/`** (`SKILL.md` + `references/` / `scripts/` éventuels, sans `agents/`).
+
+## 2. Validation déterministe obligatoire & restitution non-dev
+1. **Porte DLP / SAST / Secrets (`check-release.ps1 -Fast`) :** exécute `pwsh -NoProfile -File "<dossier-github-open-source-release>/scripts/check-release.ps1" -ArtifactPath "<dossier-skill>" -Fast` (ou `powershell` sous Windows PowerShell 5.1) sur chaque skill modifiée (et sur le `.zip` Claude Desktop généré) — doit retourner `"status": "passed"` (aucune forme connue de chemin privé, de PII, d'Unicode invisible ou de secret).
+2. **Validation de structure :** si Codex est dans le périmètre, exécute le validateur de skills fourni par Codex (`quick_validate.py`, non inclus ici ; attendu : `Skill is valid!`). Vérifie systématiquement la présence et la parité **SHA-256** de tous les fichiers communs (`SKILL.md`, `references/` dont `references/processus.md`, `scripts/`) entre les zones (catalogue personnel, zone de publication et dossiers globaux des assistants), et vérifie la structure POSIX du `.zip` généré.
+3. **Restitution claire en français :** termine en expliquant simplement à quoi sert la skill, comment la déclencher, les chemins synchronisés avec leurs empreintes SHA-256, et l'import `.zip` éventuel dans Claude Desktop.
+4. **Relais documentation / espace de suivi externe (si applicable) :** si l'assistant actif dispose d'un accès direct à l'espace de suivi documentaire de l'utilisateur (inventaire des skills, pages de processus), il met à jour directement les pages concernées ; sinon, il consigne une tâche datée dans le fichier de suivi du QG/projet (ex. `TASKS.md`) listant les skills et fichiers `references/processus.md` modifiés afin que l'assistant disposant de cet accès prenne le relais à la reprise.
+
+**Terminé quand :** `check-release.ps1 -Fast` répond `"status": "passed"`, la parité SHA-256 est vérifiée sur toutes les cibles (et `agents/openai.yaml` isolé côté Codex), la restitution française est livrée et le relais documentation est consigné.

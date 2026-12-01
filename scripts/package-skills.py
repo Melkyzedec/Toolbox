@@ -205,8 +205,9 @@ def package_all(skills_dir: Path, out_dir: Path) -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    default_skills_dir = str(Path(__file__).resolve().parent.parent / "skills")
     parser = argparse.ArgumentParser(description="Package Toolbox skills as Claude Desktop ZIP archives.")
-    parser.add_argument("--skills-dir", default="skills", help="Directory containing skill folders.")
+    parser.add_argument("--skills-dir", default=default_skills_dir, help="Directory containing skill folders.")
     parser.add_argument("--out", required=True, help="Output directory for generated ZIPs and SHA256SUMS.txt.")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON summary.")
     args = parser.parse_args(argv)
