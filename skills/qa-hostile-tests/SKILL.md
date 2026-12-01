@@ -61,8 +61,8 @@ Charge et applique les familles pertinentes dans [matrice-tests-hostiles.md](./r
 Termine toujours par ce bilan structuré, directement exploitable même par un non-développeur :
 1. **Ce que j'ai compris de la logique de ton projet** *(3 à 5 phrases simples sur ce que l'outil garantit et ses règles clés, pour valider l'alignement)*.
 2. **Ce qui passe** *(commandes exactes jouées, compteurs `X/X`, statut `check-release.ps1 -Fast` si exécuté, et ce que ces tests prouvent réellement)*.
-3. **Les failles ou incohérences logiques provoquées** *(gravité, scénario concret qui casse, comportement observé vs attendu, fichier:ligne fautif)*.
-4. **Propositions de correctifs** *(pour chaque faille trouvée : cause racine précise et correctif recommandé concret, prêt à transmettre à l'agent Dev pour son jalon TDD `Red -> Green` — ou confirmation qu'aucun correctif n'est requis si 100 % sain)*.
+3. **Les failles ou incohérences logiques provoquées (tri en 2 temps)** *(prouver d'abord le scénario qui casse, puis noter la gravité, comportement observé vs attendu, fichier:ligne fautif ; consigner un motif écrit pour tout constat écarté)*.
+4. **Propositions de correctifs & travaux reportés** *(pour chaque faille trouvée : cause racine précise et correctif recommandé concret, prêt à transmettre à l'agent Dev pour son jalon TDD `Red -> Green` — ou confirmation qu'aucun correctif n'est requis si 100 % sain — plus les pistes reportées hors périmètre)*.
 
 ---
 
@@ -80,7 +80,6 @@ Termine toujours par ce bilan structuré, directement exploitable même par un n
 - Pour inspecter du HTML, utilise `html.parser.HTMLParser` plutôt qu'une regex sur `<script>` (signalée par CodeQL).
 - **Honnêteté OS & concurrence :** tout test Windows-only (DPAPI, PowerShell, `win32`, jonctions) exécute un **`SKIP` explicite** hors Windows (jamais un `PASS` silencieux) ; un test de concurrence doit prouver un **chevauchement réel horodaté** des processus (pas un simple délai court qui peut passer séquentiellement).
 - Données fictives uniquement : `CANARY_TEST_` / `@example.test`.
-- **Fuzzing déterministe & Property-Based Testing (`0 token`) :** sur toute fonction de parsing, routage ou sécurité, ajouter un bloc génératif à **graine fixe** (`mulberry32` en JS / `random.Random(seed)` `# noqa: S311` en Python, 0 dépendance ; ou `Hypothesis` via `uvx --with hypothesis` / `fast-check`) vérifiant des invariants absolus sur 200 à 400 entrées pièges (0 crash, 0 fuite canari, liste blanche respectée, idempotence `f(f(x)) == f(x)`).
 
 ---
 
