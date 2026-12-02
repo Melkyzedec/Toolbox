@@ -4,6 +4,7 @@
 1. **Sobriété & divulgation progressive :** garde `SKILL.md` court et actionnable (routage, règles non négociables, workflow). Déporte les matrices longues, checklists détaillées ou gabarits dans `references/` uniquement si le contenu dépasse ~80–120 lignes ou ne sert qu'à un mode précis.
 2. **Zéro fichier parasite :** n'ajoute jamais de `README.md`, changelog ou guide doublon dans le dossier d'une skill.
 3. **Frontmatter strict :** `name` en `^[a-z0-9-]+$` (≤ 64 car., identique au nom du dossier), `description` claire (≤ 1024 car., sans `<` ni `>`, ni mot réservé `claude`/`anthropic` dans `name`) précisant **quoi**, **quand déclencher** et les **limites**.
+4. **Stabilité prompt-cache (F5) :** ne place aucune date dynamique, compteur mouvant ni métadonnée volatile dans les 15 premières lignes des fichiers chargés en permanence (règles globales, `SKILL.md`), afin de maximiser la réutilisation du cache de préfixe.
 
 ## 2. Garde-fous d'exécution & hygiène DLP (`Skill-Scanner`)
 1. **Exécution `Safety-Net` (`0 USD`) :**

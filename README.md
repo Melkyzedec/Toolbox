@@ -143,8 +143,10 @@ pwsh -NoProfile -File ./tests/test-mutation-check.ps1
 
 ## Contribuer & Signaler un problème
 
-Les retours, signalements de bugs et propositions d'améliorations se font via les **Issues** et **Pull Requests** du dépôt GitHub : [https://github.com/Melkyzedec/Toolbox](https://github.com/Melkyzedec/Toolbox).
+Les retours, signalements de bugs et propositions d'améliorations se font via les **Issues** du dépôt GitHub : [https://github.com/Melkyzedec/Toolbox/issues](https://github.com/Melkyzedec/Toolbox/issues). Pour préserver la double licence commerciale, les Pull Requests externes non sollicitées ne sont pas acceptées — voir [CONTRIBUTING.md](./CONTRIBUTING.md).
 
-## Licence
+## Licence / License
 
-Distribué sous licence **[MIT](./LICENSE)** — Copyright (c) 2026 Melkyzedec.
+**Français :** Ce projet est distribué sous licence **GNU Affero General Public License v3.0 uniquement (`AGPL-3.0-only`)** — voir le fichier [LICENSE](./LICENSE) — Copyright (c) 2026 Melkyzedec. Il est libre et gratuit pour un usage personnel, interne ou open source compatible AGPL-3.0. Si vous souhaitez intégrer, modifier ou distribuer tout ou partie de ce projet (scripts ou skills) dans un produit ou service SaaS propriétaire/fermé sans ouvrir votre code source, une **licence commerciale** est disponible sur demande via [https://github.com/Melkyzedec](https://github.com/Melkyzedec).
+
+**English:** This project is licensed under the **GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)** — see the [LICENSE](./LICENSE) file for details — Copyright (c) 2026 Melkyzedec. It is free and open source for personal, internal, or AGPL-3.0-compatible open source use. If you wish to integrate, modify, or distribute any part of this project (scripts or skills) in a proprietary/closed-source product or SaaS without disclosing your source code, a **commercial license** is available upon request via [https://github.com/Melkyzedec](https://github.com/Melkyzedec).

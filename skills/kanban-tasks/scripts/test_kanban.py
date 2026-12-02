@@ -424,7 +424,9 @@ class TestKanbanTasks(unittest.TestCase):
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/kanban.html", timeout=5) as resp:
+            sess_hdr = {"Cookie": f"kanban_session={httpd.session_token}"}
+            req_html = urllib.request.Request(f"http://127.0.0.1:{port}/kanban.html", headers=sess_hdr)
+            with urllib.request.urlopen(req_html, timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
                 live_html = resp.read().decode("utf-8")
             self.assertIn('"interactive": true', live_html)
@@ -434,7 +436,7 @@ class TestKanbanTasks(unittest.TestCase):
             bad_req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/api/action",
                 data=json.dumps({"op": "add", "title": "CANARY_TEST_Refuse"}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}", **sess_hdr},
                 method="POST",
             )
             with self.assertRaises(urllib.error.HTTPError) as ctx:
@@ -446,7 +448,7 @@ class TestKanbanTasks(unittest.TestCase):
                 req = urllib.request.Request(
                     f"http://127.0.0.1:{port}/api/action",
                     data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                    headers={"Content-Type": "application/json", "X-Kanban-Token": token, "Origin": f"http://127.0.0.1:{port}"},
+                    headers={"Content-Type": "application/json", "X-Kanban-Token": token, "Origin": f"http://127.0.0.1:{port}", **sess_hdr},
                     method="POST",
                 )
                 with urllib.request.urlopen(req, timeout=5) as resp:
@@ -552,7 +554,12 @@ class TestKanbanTasks(unittest.TestCase):
                 req = urllib.request.Request(
                     f"http://127.0.0.1:{port}/api/action",
                     data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                    headers={"Content-Type": "application/json", "X-Kanban-Token": token, "Origin": f"http://127.0.0.1:{port}"},
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Kanban-Token": token,
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Cookie": f"kanban_session={httpd.session_token}",
+                    },
                     method="POST",
                 )
                 with urllib.request.urlopen(req, timeout=5) as resp:
@@ -652,11 +659,12 @@ class TestKanbanTasks(unittest.TestCase):
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
         try:
+            sess_hdr = {"Cookie": f"kanban_session={httpd.session_token}"}
             b64_ok = base64.b64encode(b"hello kanban").decode("ascii")
             req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/api/upload",
                 data=json.dumps({"id": "T-001", "filename": "spec.md", "content_base64": b64_ok}).encode("utf-8"),
-                headers={"Content-Type": "application/json", "X-Kanban-Token": token, "Origin": f"http://127.0.0.1:{port}"},
+                headers={"Content-Type": "application/json", "X-Kanban-Token": token, "Origin": f"http://127.0.0.1:{port}", **sess_hdr},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=5) as resp:
@@ -664,7 +672,8 @@ class TestKanbanTasks(unittest.TestCase):
                 up_data = json.loads(resp.read().decode("utf-8"))
             self.assertEqual(up_data["result"]["attachment"], "attachments/T-001/spec.md")
 
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/attachments/T-001/spec.md", timeout=5) as gresp:
+            greq = urllib.request.Request(f"http://127.0.0.1:{port}/attachments/T-001/spec.md", headers=sess_hdr)
+            with urllib.request.urlopen(greq, timeout=5) as gresp:
                 self.assertEqual(gresp.status, 200)
                 self.assertEqual(gresp.headers.get("X-Content-Type-Options"), "nosniff")
                 self.assertEqual(gresp.read(), b"hello kanban")
@@ -673,7 +682,7 @@ class TestKanbanTasks(unittest.TestCase):
             bad_req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/api/upload",
                 data=json.dumps({"id": "T-001", "filename": "evil.svg", "content_base64": b64_ok}).encode("utf-8"),
-                headers={"Content-Type": "application/json", "X-Kanban-Token": token, "Origin": f"http://127.0.0.1:{port}"},
+                headers={"Content-Type": "application/json", "X-Kanban-Token": token, "Origin": f"http://127.0.0.1:{port}", **sess_hdr},
                 method="POST",
             )
             with self.assertRaises(urllib.error.HTTPError) as ctx:
@@ -793,17 +802,19 @@ class TestKanbanTasks(unittest.TestCase):
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
         try:
+            sess_hdr = {"Cookie": f"kanban_session={httpd.session_token}"}
             b64_ok = base64.b64encode(b"CANARY_TEST_payload").decode("ascii")
             req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/api/upload",
                 data=json.dumps({"id": "T-001", "filename": "rapport.md", "content_base64": b64_ok}).encode("utf-8"),
-                headers={"Content-Type": "application/json", "X-Kanban-Token": token, "Origin": f"http://127.0.0.1:{port}"},
+                headers={"Content-Type": "application/json", "X-Kanban-Token": token, "Origin": f"http://127.0.0.1:{port}", **sess_hdr},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
 
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/attachments/T-001/rapport.md", timeout=5) as gresp:
+            greq = urllib.request.Request(f"http://127.0.0.1:{port}/attachments/T-001/rapport.md", headers=sess_hdr)
+            with urllib.request.urlopen(greq, timeout=5) as gresp:
                 self.assertEqual(gresp.status, 200)
                 self.assertEqual(gresp.headers.get("Content-Type"), "text/markdown; charset=utf-8")
                 self.assertEqual(gresp.headers.get("Content-Disposition"), 'attachment; filename="rapport.md"')
@@ -818,7 +829,7 @@ class TestKanbanTasks(unittest.TestCase):
                 f"http://127.0.0.1:{port}/attachments/T-001/bad%20name.txt",
             ):
                 with self.assertRaises(urllib.error.HTTPError, msg=f"Should reject {hostile_url}") as ctx:
-                    urllib.request.urlopen(hostile_url, timeout=5)
+                    urllib.request.urlopen(urllib.request.Request(hostile_url, headers=sess_hdr), timeout=5)
                 self.assertIn(ctx.exception.code, (400, 403, 404))
                 self.assertIsNone(ctx.exception.headers.get("X-Injected"))
                 ctx.exception.close()
@@ -836,6 +847,7 @@ class TestKanbanTasks(unittest.TestCase):
 
     def _start_server(self):
         httpd, token = kanban.create_serve_httpd(self.board_dir, port=0)
+        self._session_token = httpd.session_token
         port = httpd.server_address[1]
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
@@ -867,6 +879,8 @@ class TestKanbanTasks(unittest.TestCase):
     def _post_json(self, port: int, path: str, payload: dict, headers: dict):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         base = {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json"}
+        if getattr(self, "_session_token", None):
+            base["Cookie"] = f"kanban_session={self._session_token}"
         base.update(headers)
         status, hdrs, data = self._raw_request(port, "POST", path, base, body)
         return status, json.loads(data.decode("utf-8")) if data else {}
@@ -968,9 +982,11 @@ class TestKanbanTasks(unittest.TestCase):
             status, _, _ = self._raw_request(port, "GET", "/api/state", {})
             self.assertEqual(status, 403, "Host absent doit être refusé")
 
-            # Hôtes légitimes
+            # Hôtes légitimes (avec session active)
             for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"LOCALHOST:{port}"):
-                status, _, data = self._raw_request(port, "GET", "/api/state", {"Host": host})
+                status, _, data = self._raw_request(
+                    port, "GET", "/api/state", {"Host": host, "Cookie": f"kanban_session={self._session_token}"}
+                )
                 self.assertEqual(status, 200, host)
 
             # POST : Origin (ou Sec-Fetch-Site: same-origin) obligatoire, Host strict
@@ -1109,7 +1125,7 @@ class TestKanbanTasks(unittest.TestCase):
 
         port, token, stop = self._start_server()
         try:
-            host = {"Host": f"127.0.0.1:{port}"}
+            host = {"Host": f"127.0.0.1:{port}", "Cookie": f"kanban_session={self._session_token}"}
             status, _, data = self._raw_request(port, "GET", "/attachments/T-001/ok.txt", host)
             self.assertEqual(status, 200)
             self.assertEqual(data, b"CANARY_TEST_ok\n")
@@ -1390,6 +1406,78 @@ class TestKanbanTasks(unittest.TestCase):
         self.assertRegex(fallback, r"execCommand\(\"copy\"\)")
         # Le toast court reste réservé aux succès
         self.assertIn("setTimeout", self._js_function(tpl, "showToast"))
+
+    def test_31_serve_session_secret_and_security_hardening(self) -> None:
+        self.assertEqual(run_cli(self.board_dir, ["init", "--title", "CANARY_TEST_Sec31"]).returncode, 0)
+        httpd, csrf = kanban.create_serve_httpd(self.board_dir, port=0)
+        self.assertTrue(hasattr(httpd, "session_token") and len(httpd.session_token) >= 24)
+        self.assertNotEqual(httpd.session_token, csrf)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            # 1. Without session secret, GET /kanban.html and /api/state must return 401
+            for path in ("/kanban.html", "/api/state"):
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5)
+                self.assertEqual(ctx.exception.code, 401, f"Expected 401 on {path} without session")
+                ctx.exception.close()
+
+            # 2. GET /kanban.html?token=<session_token> succeeds and sets HttpOnly SameSite=Strict cookie
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/kanban.html?token={httpd.session_token}",
+                timeout=5,
+            ) as resp:
+                self.assertEqual(resp.status, 200)
+                set_cookie = resp.headers.get("Set-Cookie", "")
+                self.assertIn("kanban_session=", set_cookie)
+                self.assertIn("HttpOnly", set_cookie)
+                self.assertIn("SameSite=Strict", set_cookie)
+
+            # 3. GET /api/state with Cookie succeeds
+            req_state = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/state",
+                headers={"Cookie": f"kanban_session={httpd.session_token}"},
+            )
+            with urllib.request.urlopen(req_state, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                data = json.loads(resp.read().decode("utf-8"))
+                self.assertIn("tasks", data)
+
+            # 4. POST /api/action with valid CSRF but WITHOUT session cookie must be rejected (401)
+            bad_post = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/action",
+                data=json.dumps({"op": "add", "title": "CANARY_TEST_NoSess"}).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Kanban-Token": csrf,
+                    "Origin": f"http://127.0.0.1:{port}",
+                },
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(bad_post, timeout=5)
+            self.assertEqual(ctx.exception.code, 401)
+            ctx.exception.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=3)
+
+        # 5. Non-list history YAML field must not crash parse_history_entries
+        self.assertEqual(kanban.parse_history_entries("corrupted-string"), [])
+        self.assertEqual(kanban.parse_history_entries({"bad": 1}), [])
+
+        # 6. Swimlane grouping uses Object.create(null) to avoid prototype pollution
+        self.assertIn("var groups = Object.create(null);", kanban.HTML_TEMPLATE)
+
+        # 7. Broken task file error must not leak full absolute host directory path
+        bad_md = self.board_dir / "tasks" / "T-999-broken.md"
+        bad_md.write_text("no frontmatter here", encoding="utf-8")
+        with self.assertRaises(kanban.KanbanError) as exc_ctx:
+            kanban.load_all_records(self.board_dir)
+        self.assertNotIn(str(self.board_dir), str(exc_ctx.exception))
+        bad_md.unlink()
 
 
 if __name__ == "__main__":

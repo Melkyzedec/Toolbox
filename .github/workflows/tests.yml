@@ -46,7 +46,13 @@ jobs:
               throw "Missing SKILL.md in $($dir.Name)"
             }
             $md = Get-Content -LiteralPath $mdPath -Raw -Encoding UTF8
-            if ($md -notmatch "(?ms)^---\r?\n.*?^name:\s*$($dir.Name)\s*\r?\n.*?^description:") {
+            $fmMatch = [regex]::Match($md, "(?ms)\A---\r?\n(.*?)\r?\n---(?:\r?\n|\z)")
+            if (!$fmMatch.Success) {
+              throw "Missing or unclosed leading frontmatter in $($dir.Name)/SKILL.md"
+            }
+            $fmBlock = $fmMatch.Groups[1].Value
+            $escapedName = [regex]::Escape($dir.Name)
+            if ($fmBlock -notmatch "(?m)^name:\s*['""]?$escapedName['""]?\s*$" -or $fmBlock -notmatch "(?m)^description:\s*\S") {
               throw "Invalid frontmatter in $($dir.Name)/SKILL.md"
             }
           }

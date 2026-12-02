@@ -24,8 +24,9 @@ Ce standard complète les guides natifs d'Antigravity et de Codex (non inclus ic
 2. **Zéro secret réel ni code externe non audité :** interdis la lecture de secrets (consigne doublée d'un verrou d'outil, ex. hook `PreToolUse` sur `.env*` hors `.env.example`, `*.pem`, `*.key`, `*vault*.sqlite`, `<dossier-données-clients>/`, `.ssh/`) et l'intégration de code externe non audité (`Zero Untrusted External Code`).
 3. **Hygiène DLP & encodage :** aucun chemin machine privé, aucun caractère Unicode invisible/Bidi (*Trojan Source*), aucun fichier parasite (`README.md`, changelog) ; tous les fichiers en **`UTF-8` sans BOM**.
 4. **Séparation stricte Codex :** `agents/openai.yaml` existe **uniquement** dans la copie Codex, jamais dans Antigravity, Claude Code, `Toolbox/skills/` ni dans un `.zip` Claude Desktop.
+5. **Stabilité prompt-cache (F5) :** aucune date dynamique, compteur mouvant ni métadonnée volatile dans les 15 premières lignes d'une règle ou skill chargée en permanence, afin de préserver le cache de préfixe.
 
 ## Lire l'annexe correspondant à l'étape (1 puis 2 pour une création complète)
 1. **Concevoir, sécuriser (DLP / `Skill-Scanner`) et cartographier la skill** *(obligatoire aussi lors d'une mise à jour modifiant une étape, un mode ou un garde-fou)* : lis [references/conception-securite-dlp.md](references/conception-securite-dlp.md).
 2. **Promouvoir en 3 zones, synchroniser, empaqueter (`.zip`) et valider (`0 USD`)** : lis [references/distribution-validation.md](references/distribution-validation.md).
-3. **Vue d'ensemble du cycle** : consulte [references/processus.md](references/processus.md).
+3. **Vue d'ensemble du cycle** *(carte humaine uniquement — ne jamais charger en exécution courante)* : consulte [references/processus.md](references/processus.md).

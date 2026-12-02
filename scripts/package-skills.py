@@ -6,8 +6,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -37,6 +39,25 @@ PRIVATE_PATH_RE = re.compile(r"(?i)(?:^|/)(?:\.docker/config\.json|\.kube/config
 
 class PackagingError(Exception):
     """Controlled error raised when a skill directory fails validation."""
+
+
+def is_link_or_junction(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(path))
+
+
+def atomic_write_bytes(dest: Path, data: bytes) -> None:
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(dest.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp_path, dest)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def is_excluded(rel_path: Path) -> bool:
@@ -87,9 +108,13 @@ def _unquote(value: str) -> str:
     return value
 
 
-def validate_skill_dir(skill_dir: Path) -> list[Path]:
+def validate_skill_dir(skill_dir: Path) -> list[tuple[Path, bytes]]:
     skill_name = skill_dir.name
+    if is_link_or_junction(skill_dir):
+        raise PackagingError(f"Symlink or junction not allowed as skill directory: '{skill_name}'.")
     skill_md = skill_dir / "SKILL.md"
+    if is_link_or_junction(skill_md):
+        raise PackagingError(f"Symlink or junction not allowed for '{skill_name}/SKILL.md'.")
     if not skill_md.is_file():
         raise PackagingError(f"Missing required SKILL.md in skill '{skill_name}'.")
 
@@ -115,10 +140,12 @@ def validate_skill_dir(skill_dir: Path) -> list[Path]:
             f"name: {skill_name} and a non-empty description:)."
         )
 
-    files: list[Path] = []
+    files: list[tuple[Path, bytes]] = []
     for candidate in sorted(skill_dir.rglob("*"), key=lambda p: p.relative_to(skill_dir).as_posix()):
-        if candidate.is_symlink():
-            raise PackagingError(f"Symlink not allowed in skill package: '{skill_name}/{candidate.relative_to(skill_dir).as_posix()}'.")
+        if is_link_or_junction(candidate):
+            raise PackagingError(
+                f"Symlink or junction not allowed in skill package: '{skill_name}/{candidate.relative_to(skill_dir).as_posix()}'."
+            )
         if not candidate.is_file():
             continue
         rel = candidate.relative_to(skill_dir)
@@ -129,35 +156,47 @@ def validate_skill_dir(skill_dir: Path) -> list[Path]:
         raw = candidate.read_bytes()
         if raw.startswith(b"\xef\xbb\xbf"):
             raise PackagingError(f"UTF-8 BOM detected in '{skill_name}/{rel.as_posix()}'.")
-        files.append(rel)
+        files.append((rel, raw))
 
     if not files:
         raise PackagingError(f"No packagable files found in skill '{skill_name}'.")
     return files
 
 
-def build_skill_zip(skill_dir: Path, files: list[Path], out_dir: Path) -> dict[str, object]:
+def build_skill_zip(skill_dir: Path, files: list[tuple[Path, bytes]], out_dir: Path) -> dict[str, object]:
     skill_name = skill_dir.name
     zip_name = f"{skill_name}-claude-desktop.zip"
     zip_path = out_dir / zip_name
 
-    with zipfile.ZipFile(zip_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for rel in files:
-            arcname = f"{skill_name}/{rel.as_posix()}"
-            info = zipfile.ZipInfo(filename=arcname, date_time=FIXED_ZIP_TIME)
-            info.create_system = 3
-            info.compress_type = zipfile.ZIP_DEFLATED
-            mode = 0o100755 if rel.suffix.lower() in EXECUTABLE_SUFFIXES else 0o100644
-            info.external_attr = mode << 16
-            zf.writestr(info, (skill_dir / rel).read_bytes())
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{zip_name}.", suffix=".tmp", dir=str(out_dir))
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with zipfile.ZipFile(tmp_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+            for rel, raw in files:
+                arcname = f"{skill_name}/{rel.as_posix()}"
+                info = zipfile.ZipInfo(filename=arcname, date_time=FIXED_ZIP_TIME)
+                info.create_system = 3
+                info.compress_type = zipfile.ZIP_DEFLATED
+                mode = 0o100755 if rel.suffix.lower() in EXECUTABLE_SUFFIXES else 0o100644
+                info.external_attr = mode << 16
+                zf.writestr(info, raw)
+        zip_bytes = tmp_path.read_bytes()
+        os.replace(tmp_path, zip_path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
-    digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+    digest = hashlib.sha256(zip_bytes).hexdigest()
     return {
         "skill": skill_name,
         "archive": zip_name,
         "path": str(zip_path),
         "files": len(files),
-        "bytes": zip_path.stat().st_size,
+        "bytes": len(zip_bytes),
         "sha256": digest,
     }
 
@@ -172,8 +211,8 @@ def package_all(skills_dir: Path, out_dir: Path) -> dict[str, object]:
 
     skill_dirs: list[Path] = []
     for entry in sorted(skills_dir.iterdir(), key=lambda p: p.name):
-        if entry.is_symlink():
-            raise PackagingError(f"Symlink not allowed as skill directory: '{entry.name}'.")
+        if is_link_or_junction(entry):
+            raise PackagingError(f"Symlink or junction not allowed as skill directory: '{entry.name}'.")
         if not entry.is_dir():
             continue
         if entry.resolve().parent != skills_root:
@@ -183,7 +222,7 @@ def package_all(skills_dir: Path, out_dir: Path) -> dict[str, object]:
         raise PackagingError("No skill directories found.")
 
     # Validate everything before writing anything: a failure leaves no partial archive behind.
-    validated: list[tuple[Path, list[Path]]] = []
+    validated: list[tuple[Path, list[tuple[Path, bytes]]]] = []
     for skill_dir in skill_dirs:
         validated.append((skill_dir, validate_skill_dir(skill_dir)))
 
@@ -193,7 +232,7 @@ def package_all(skills_dir: Path, out_dir: Path) -> dict[str, object]:
 
     sums_lines = [f"{pkg['sha256']}  {pkg['archive']}\n" for pkg in packages]
     sums_path = out_dir / "SHA256SUMS.txt"
-    sums_path.write_bytes("".join(sums_lines).encode("utf-8"))
+    atomic_write_bytes(sums_path, "".join(sums_lines).encode("utf-8"))
 
     return {
         "status": "ok",

@@ -1,4 +1,4 @@
-param([string]$Gitleaks = $env:GITLEAKS_PATH)
+﻿param([string]$Gitleaks = $env:GITLEAKS_PATH)
 # Tests hostiles de check-release.ps1 (contre-audits du 26/11/2026 : CA-02 à CA-12, T3, puis C-01, M-05, M-06, M-09, m-04, m-07).
 # Données 100 % fictives générées à la volée, dossiers temporaires supprimés en fin d'exécution.
 # Usage : pwsh -NoProfile -File tests/test-check-release.ps1 -Gitleaks <chemin de gitleaks>
@@ -102,8 +102,8 @@ try {
   New-Item -ItemType Directory $root | Out-Null
   # Témoins
   $d = New-Case 'temoin'; W $d 'app.py' "print('ok')`n"; Expect 'témoin propre' $d 'passed'
-  $d = New-Case 'binaire'; [IO.File]::WriteAllBytes((Join-Path $d 'image.png'), [byte[]](0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 13, 0, 1, 2, 3)); Expect 'image binaire ignorée' $d 'passed'
-  $d = New-Case 'gros-binaire'; $fs = [IO.File]::Create((Join-Path $d 'video.mp4')); $fs.SetLength(11MB); $fs.Dispose(); Expect 'gros fichier binaire ignoré' $d 'passed'
+  $d = New-Case 'binaire'; [IO.File]::WriteAllBytes((Join-Path $d 'image.png'), [byte[]](0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 13, 0, 1, 2, 3)); Expect 'image binaire opaque bloquée (M-19 fail-closed)' $d 'artifact-dlp/unscannable-content'
+  $d = New-Case 'gros-binaire'; $fs = [IO.File]::Create((Join-Path $d 'video.mp4')); $fs.SetLength(11MB); $fs.Dispose(); Expect 'gros fichier non scanné bloqué (M-19 fail-closed)' $d 'artifact-dlp/unscanned-text-file'
 
   # CA-02 : fichiers de secrets reconnus par leur nom
   foreach ($f in @('id_rsa', 'id_ed25519', 'credentials.json', 'service-account-prod.json', '.git-credentials', '.netrc', 'secrets.yaml', 'secrets.json', 'client.p12', 'app.keystore', '.ssh/config', '.aws/credentials')) {
@@ -144,7 +144,7 @@ try {
   # CA-05 : fichiers texte que le contrôle ignorait en silence
   $d = New-Case 'utf16'; [IO.File]::WriteAllText((Join-Path $d 'notes.txt'), "Voir $userPath`r`n", [Text.Encoding]::Unicode); Expect 'CA-05 texte UTF-16' $d 'artifact-dlp/dlp-private-path'
   $d = New-Case 'utf16-sans-bom'; [IO.File]::WriteAllBytes((Join-Path $d 'notes.txt'), [Text.Encoding]::Unicode.GetBytes("Contact $personalMail`r`n")); Expect 'CA-05 texte UTF-16 sans BOM' $d 'artifact-dlp/dlp-pii'
-  $d = New-Case 'octet-nul'; [IO.File]::WriteAllBytes((Join-Path $d 'notes.md'), [byte[]](@(0) + [Text.Encoding]::UTF8.GetBytes("`nVoir $userPath`n"))); Expect 'CA-05 octet nul en tête d''un .md' $d 'artifact-dlp/dlp-private-path'
+  $d = New-Case 'octet-nul'; [IO.File]::WriteAllBytes((Join-Path $d 'notes.md'), [byte[]](@(0) + [Text.Encoding]::UTF8.GetBytes("`nVoir $userPath`n"))); Expect 'CA-05 octet nul en tête d''un .md' $d 'artifact-dlp/unscannable-content'
   # Clés cachées là où gitleaks ne regarde pas (format fictif généré à la volée)
   $token = 'gh' + 'p_' + (-join (1..36 | ForEach-Object { 'abcdefghijklmnopqrstuvwxyz0123456789'[(Get-Random -Maximum 36)] })); $sensitive.Add($token)
   $d = New-Case 'cle-utf16'; [IO.File]::WriteAllText((Join-Path $d 'notes.txt'), "TOKEN=$token`r`n", [Text.Encoding]::Unicode); Expect 'CA-05 clé dans un texte UTF-16' $d 'artifact-dlp/secret-pattern'

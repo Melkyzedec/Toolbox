@@ -132,7 +132,7 @@ class TestManifests(unittest.TestCase):
         self.assertEqual(data["version"], "1.3.0")
         self.assertTrue(isinstance(data.get("description"), str) and data["description"].strip())
         self.assertEqual(data["author"], {"name": "Melkyzedec", "url": "https://github.com/Melkyzedec"})
-        self.assertEqual(data["license"], "MIT")
+        self.assertEqual(data["license"], "AGPL-3.0-only")
         self.assertEqual(data["repository"], "https://github.com/Melkyzedec/Toolbox")
         self.assertEqual(data["homepage"], "https://github.com/Melkyzedec/Toolbox")
 
@@ -160,7 +160,7 @@ class TestManifests(unittest.TestCase):
         self.assertEqual(data["author"], {"name": "Melkyzedec", "url": "https://github.com/Melkyzedec"})
         self.assertEqual(data["homepage"], "https://github.com/Melkyzedec/Toolbox")
         self.assertEqual(data["repository"], "https://github.com/Melkyzedec/Toolbox")
-        self.assertEqual(data["license"], "MIT")
+        self.assertEqual(data["license"], "AGPL-3.0-only")
         self.assertIsInstance(data.get("keywords"), list)
         self.assertGreaterEqual(len(data["keywords"]), 1)
 
@@ -495,6 +495,28 @@ class TestPackagerHardening(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"stderr: {res.stderr}\nstdout: {res.stdout}")
             summary = json.loads(res.stdout)
             self.assertEqual(summary["count"], len(EXPECTED_SKILLS))
+
+    def test_windows_junction_is_rejected_inside_and_as_skill_dir(self) -> None:
+        if sys.platform != "win32":
+            self.skipTest("Windows junction test only applies on win32")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            outside = root / "outside_target"
+            outside.mkdir()
+            (outside / "CANARY_TEST_outside.txt").write_text("canary", encoding="utf-8")
+
+            skill = self._make_skill(root)
+            nested_junc = skill / "linked_dir"
+            mk = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(nested_junc), str(outside)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(mk.returncode, 0, f"mklink failed: {mk.stderr} {mk.stdout}")
+            res = self._run(root / "skills", root / "out")
+            self.assertNotEqual(res.returncode, 0, f"Expected junction rejection, got stdout={res.stdout}")
+            self.assertIn("junction", res.stderr.lower())
 
 
 if __name__ == "__main__":

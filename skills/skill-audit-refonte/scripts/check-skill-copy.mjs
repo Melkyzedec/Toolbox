@@ -17,17 +17,31 @@ if (!fs.existsSync(skillRoot) || !fs.statSync(skillRoot).isDirectory()) {
   process.exit(2);
 }
 
+function isSymlinkOrJunction(fullPath) {
+  try {
+    return fs.lstatSync(fullPath).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function listFilesRecursive(dir, baseDir = dir) {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
+    if (entry.isSymbolicLink() || isSymlinkOrJunction(full)) {
+      throw new Error(`Lien symbolique ou jonction interdit dans la skill : ${path.relative(baseDir, full).replace(/\\/g, "/")}`);
+    }
     if (entry.isDirectory()) {
       out.push(...listFilesRecursive(full, baseDir));
     } else if (entry.isFile()) {
-      out.push(path.relative(baseDir, full).replace(/\\/g, "/"));
+      out.push({
+        relPosix: path.relative(baseDir, full).replace(/\\/g, "/"),
+        fullPath: full,
+      });
     }
   }
-  return out.sort();
+  return out.sort((a, b) => a.relPosix.localeCompare(b.relPosix));
 }
 
 function sha256File(filePath) {
@@ -69,8 +83,22 @@ function runCheck(name, fn) {
   }
 }
 
-const allFiles = listFilesRecursive(skillRoot);
-const mdFiles = allFiles.filter((f) => f.toLowerCase().endsWith(".md"));
+if (isSymlinkOrJunction(skillRoot)) {
+  console.error(`Lien symbolique ou jonction interdit comme dossier racine : ${skillRoot}`);
+  process.exit(2);
+}
+
+let allFiles = [];
+let scanError = null;
+try {
+  allFiles = listFilesRecursive(skillRoot);
+} catch (err) {
+  scanError = err.message;
+}
+if (scanError) {
+  checks.push({ name: "0. Integrite arborescence (zero lien symbolique/jonction)", ok: false, error: scanError });
+}
+const mdFiles = allFiles.filter((f) => f.relPosix.toLowerCase().endsWith(".md"));
 const skillMdPath = path.join(skillRoot, "SKILL.md");
 
 runCheck("1. SKILL.md present, UTF-8 sans BOM et frontmatter valide", () => {
@@ -101,8 +129,9 @@ runCheck("1. SKILL.md present, UTF-8 sans BOM et frontmatter valide", () => {
 
 runCheck("2. Liens Markdown internes valides", () => {
   const linkRe = /\[[^\]]+\]\(([^)]+)\)/g;
-  for (const rel of mdFiles) {
-    const filePath = path.join(skillRoot, rel);
+  for (const entry of mdFiles) {
+    const rel = entry.relPosix;
+    const filePath = entry.fullPath;
     const dir = path.dirname(filePath);
     const txt = fs.readFileSync(filePath, "utf-8");
     for (const m of txt.matchAll(linkRe)) {
@@ -124,11 +153,14 @@ runCheck("3. Cartographie references/processus.md presente et liee", () => {
   if (!fs.existsSync(procPath)) {
     throw new Error("references/processus.md absent");
   }
+  if (isSymlinkOrJunction(path.join(skillRoot, "references")) || isSymlinkOrJunction(procPath)) {
+    throw new Error("Lien symbolique ou jonction interdit sur references/processus.md");
+  }
   const procTxt = fs.readFileSync(procPath, "utf-8");
   if (!/```mermaid\r?\n/.test(procTxt)) {
     throw new Error("Bloc Mermaid absent dans references/processus.md");
   }
-  if (fs.existsSync(skillMdPath)) {
+  if (fs.existsSync(skillMdPath) && !isSymlinkOrJunction(skillMdPath)) {
     const skillTxt = fs.readFileSync(skillMdPath, "utf-8");
     if (!skillTxt.includes("references/processus.md")) {
       throw new Error("SKILL.md ne reference pas references/processus.md");
@@ -142,8 +174,9 @@ runCheck("4. Zero chemin prive, zero BOM et zero mention d'attribution assistant
     "(?:^|\\s)(?:Co-Authored[-]By:|Assisted[-]by:|Generated[ ](?:with|by)|Developed[ ]by|Coded[ ]by|Cod[eé][ ]par\\s+(?:Claude|Gemini|Codex))",
     "i",
   );
-  for (const rel of mdFiles) {
-    const full = path.join(skillRoot, rel);
+  for (const entry of mdFiles) {
+    const rel = entry.relPosix;
+    const full = entry.fullPath;
     const buf = fs.readFileSync(full);
     if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
       throw new Error(`BOM UTF-8 detecte dans ${rel}`);
@@ -158,9 +191,9 @@ runCheck("4. Zero chemin prive, zero BOM et zero mention d'attribution assistant
   }
 });
 
-const hashes = {};
-for (const rel of allFiles) {
-  hashes[rel] = sha256File(path.join(skillRoot, rel));
+const hashes = Object.create(null);
+for (const entry of allFiles) {
+  hashes[entry.relPosix] = sha256File(entry.fullPath);
 }
 
 const failed = checks.filter((c) => !c.ok);
