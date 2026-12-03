@@ -1,4 +1,4 @@
-﻿param([string]$Gitleaks = $env:GITLEAKS_PATH)
+param([string]$Gitleaks = $env:GITLEAKS_PATH)
 # Tests hostiles de check-release.ps1 (contre-audits du 26/11/2026 : CA-02 à CA-12, T3, puis C-01, M-05, M-06, M-09, m-04, m-07).
 # Données 100 % fictives générées à la volée, dossiers temporaires supprimés en fin d'exécution.
 # Usage : pwsh -NoProfile -File tests/test-check-release.ps1 -Gitleaks <chemin de gitleaks>
