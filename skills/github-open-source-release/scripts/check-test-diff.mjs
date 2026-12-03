@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { closeSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, rmdirSync, unlinkSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // Usage: check-test-diff.mjs [repo] [--base <ref>]
 // Exit codes: 0 accepted, 1 test disabled, 2 assertion lost or missing, 3 check unavailable.
@@ -138,7 +139,9 @@ function hasEarlyReturn(code, added) {
   return false;
 }
 
-function hasAddedDisable({ code, clean }, added, ext) {
+function hasAddedDisable(source, added, ext) {
+  // Also accepts the bare code string of earlier versions (then the code serves as its own clean text).
+  const { code, clean } = typeof source === 'string' ? { code: source, clean: source } : source;
   const language = ext === 'py' || ext === 'ps1' ? ext : 'js';
   const markers = languageMarkers[language];
   for (const match of code.matchAll(markers)) {
@@ -231,13 +234,28 @@ function* untrackedTests() {
   }
 }
 
+function checkPatch(patch) {
+  return checkFiles(readPatch(patch));
+}
+
 // The merge base keeps changes made on the base branch after the fork out of the comparison.
 function mergeBase(ref) {
   const commit = git(['rev-parse', '--verify', '--quiet', ref + '^{commit}']).trim();
   return git(['merge-base', commit, 'HEAD']).trim();
 }
 
-try {
+// Run as a command only when launched directly; importing the module (tests) runs nothing.
+// Both sides go through the native realpath so a short 8.3 or differently cased path still runs the check.
+function launchedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync.native(process.argv[1]) === realpathSync.native(fileURLToPath(import.meta.url));
+  } catch {
+    return true;
+  }
+}
+
+if (launchedDirectly()) try {
   if (git(['rev-parse', '--show-prefix']).trim()) throw new Error('invalid-git-root');
   const references = ['HEAD'];
   if (options.length) {
@@ -260,3 +278,5 @@ try {
 } catch {
   process.exitCode = 3;
 }
+
+export { readPatch, lex, hasAddedDisable, endOfExpression, assertions, checkFiles, checkPatch };

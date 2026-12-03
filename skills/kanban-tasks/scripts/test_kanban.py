@@ -1035,7 +1035,11 @@ class TestKanbanTasks(unittest.TestCase):
             self.assertEqual(hdrs.get("x-frame-options"), "DENY")
 
             # La page interactive doit rester fonctionnelle sous la CSP : chaque <script> porte le nonce annoncé
-            status, hdrs, data = self._raw_request(port, "GET", "/kanban.html", {"Host": f"127.0.0.1:{port}"})
+            status, hdrs, data = self._raw_request(
+                port, "GET", "/kanban.html",
+                {"Host": f"127.0.0.1:{port}", "Cookie": f"kanban_session={self._session_token}"},
+            )
+            self.assertEqual(status, 200, "la page interactive doit être servie avec une session valide")
             page = data.decode("utf-8")
             nonce_m = re.search(r"script-src[^;]*'nonce-([A-Za-z0-9_-]+)'", hdrs.get("content-security-policy", ""))
             self.assertIsNotNone(nonce_m, "script-src doit autoriser les scripts de la page par nonce")
