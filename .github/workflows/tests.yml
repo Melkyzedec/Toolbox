@@ -81,6 +81,10 @@ jobs:
         shell: pwsh
         run: node --test ./tests/test-check-test-diff.mjs
 
+      - name: Run audit-contexte tests (Node stdlib, 0 USD)
+        shell: pwsh
+        run: node ./skills/audit-contexte/tests/audit-contexte.mjs
+
       - name: Run packaging and manifest validation tests (Python stdlib, 0 USD)
         shell: pwsh
         run: python -B ./scripts/test_packaging.py -v

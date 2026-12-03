@@ -2,7 +2,7 @@
   "name": "toolbox",
   "displayName": "Toolbox",
   "version": "1.3.0",
-  "description": "Catalogue open source de 6 skills développeur : publication GitHub sécurisée, tests hostiles QA, audit de tests, standard de skills, audit/refonte prouvée de skills et Kanban Markdown local.",
+  "description": "Catalogue open source de 7 skills développeur : publication GitHub sécurisée, tests hostiles QA, audit de tests, standard de skills, audit/refonte prouvée de skills, audit du contexte injecté (0 token) et Kanban Markdown local.",
   "author": {
     "name": "Melkyzedec",
     "url": "https://github.com/Melkyzedec"
