@@ -9,6 +9,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import html
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -21,7 +22,7 @@ import sys
 import tempfile
 import time
 import unicodedata
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 import webbrowser
 
 sys.dont_write_bytecode = True
@@ -137,10 +138,8 @@ class KanbanDriftError(KanbanError):
 def configure_stdio() -> None:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
-            try:
+            with contextlib.suppress(AttributeError, OSError, ValueError):
                 stream.reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                pass
 
 
 def utc_now() -> dt.datetime:
@@ -251,11 +250,11 @@ class BoardLock:
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     self._fd = fd
                     return self
-                except (OSError, BlockingIOError):
+                except (OSError, BlockingIOError) as err:
                     if time.monotonic() >= deadline:
                         raise KanbanError(
                             f"Impossible d'acquérir le verrou {self.lock_path} après {self.timeout:.1f}s"
-                        )
+                        ) from err
                     time.sleep(0.02)
         except Exception:
             os.close(fd)
@@ -490,12 +489,20 @@ def compute_next_id_number(board_dir: Path, cfg: dict) -> int:
     return highest + 1
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(path))
+
+
 def load_tasks_from_folder(folder: Path, archived: bool) -> list[dict]:
     records: list[dict] = []
     if not folder.exists():
         return records
+    if _is_link_or_junction(folder):
+        raise KanbanError(f"Lien symbolique ou jonction interdit sur le dossier {folder.name}")
     for path in sorted(folder.glob("*.md")):
-        meta, body = parse_task_markdown(path.read_text(encoding="utf-8"), str(path))
+        if _is_link_or_junction(path):
+            raise KanbanError(f"Lien symbolique ou jonction interdit sur la carte {path.name}")
+        meta, body = parse_task_markdown(path.read_text(encoding="utf-8"), path.name)
         records.append({
             "meta": meta,
             "body": body,
@@ -522,7 +529,9 @@ def find_task_record(records: list[dict], task_id: str) -> dict:
 
 def parse_history_entries(history: list[str] | None) -> list[dict]:
     entries: list[dict] = []
-    for line in history or []:
+    if not isinstance(history, list):
+        return entries
+    for line in history:
         m = HISTORY_LINE_RE.match(str(line))
         if m:
             entries.append({
@@ -2354,7 +2363,7 @@ main { padding: 16px 20px 28px; }
       if (!state.swimlanes) {
         renderColumns(main, tasks, colsToRender, false, colMatchFn, "status");
       } else {
-        var groups = {};
+        var groups = Object.create(null);
         tasks.forEach(function (t) {
           var key = t.category || "Sans catégorie";
           if (!groups[key]) groups[key] = [];
@@ -3789,10 +3798,13 @@ def _op_delete(board_dir: Path, cfg: dict, task_id: str, force: bool = False) ->
     target_path = safe_task_path(board_dir / "tasks", rec["filename"])
     target_path.unlink()
 
-    att_root = (board_dir / "attachments").resolve()
-    card_att_dir = (att_root / tid).resolve()
-    if card_att_dir.parent == att_root and card_att_dir.is_dir():
-        shutil.rmtree(card_att_dir, ignore_errors=True)
+    raw_att_root = board_dir / "attachments"
+    raw_card_att_dir = raw_att_root / tid
+    if not _is_link_or_junction(raw_att_root) and not _is_link_or_junction(raw_card_att_dir):
+        att_root = raw_att_root.resolve()
+        card_att_dir = raw_card_att_dir.resolve()
+        if card_att_dir.parent == att_root and card_att_dir.is_dir():
+            shutil.rmtree(card_att_dir, ignore_errors=True)
 
     return {"action": "delete", "id": tid, "removed_from_dependents": removed_from}
 
@@ -4064,7 +4076,8 @@ def _op_toggle_subtask(board_dir: Path, params: dict, checked: bool) -> dict:
         raise KanbanError(f"Sous-tâche introuvable dans {rec['meta']['id']} : {target!r}")
 
     m = CHECKBOX_RE.match(lines[matched["line_idx"]])
-    assert m is not None
+    if m is None:
+        raise KanbanError(f"Format de sous-tâche invalide dans {rec['meta']['id']}")
     lines[matched["line_idx"]] = f"{m.group(1)}{'x' if checked else ' '}{m.group(3)}"
     meta = dict(rec["meta"])
     meta["updated_at"] = format_utc(utc_now())
@@ -4366,7 +4379,9 @@ def _op_sync_md(board_dir: Path, cfg: dict, actor: str, dry_run: bool) -> dict:
         stripped = line.strip()
         if stripped.startswith("## "):
             heading = stripped[3:].strip()
-            heading_clean = re.sub(r"\s*\(\d+(?:/\d+)?\)\s*$", "", heading).strip().lower()
+            heading_r = heading.rstrip()
+            m_cnt = re.search(r"\(\d+(?:/\d+)?\)$", heading_r)
+            heading_clean = (heading_r[:m_cnt.start()].rstrip() if m_cnt else heading_r).lower()
             current_col_id = col_lookup.get(heading_clean)
             continue
         if current_col_id and re.match(r"^\s*[-*]\s+\[[ xX]\]\s+", line):
@@ -4707,6 +4722,7 @@ def create_serve_httpd(
     """Crée un serveur HTTP local (127.0.0.1 uniquement) pour l'édition interactive."""
     load_config(board_dir)
     csrf_token = secrets.token_urlsafe(24)
+    session_token = secrets.token_urlsafe(24)
 
     def current_payload() -> dict:
         cfg = load_config(board_dir)
@@ -4762,11 +4778,38 @@ def create_serve_httpd(
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             super().end_headers()
 
-        def _send_bytes(self, code: int, content_type: str, data: bytes) -> None:
+        def _has_valid_session(self) -> bool:
+            header_tok = str(self.headers.get("X-Kanban-Session", "")).strip()
+            if header_tok and secrets.compare_digest(header_tok, session_token):
+                return True
+            raw_cookie = self.headers.get("Cookie", "")
+            if raw_cookie:
+                jar = SimpleCookie()
+                with contextlib.suppress(Exception):
+                    jar.load(raw_cookie)
+                morsel = jar.get("kanban_session")
+                if morsel is not None and secrets.compare_digest(morsel.value, session_token):
+                    return True
+            return False
+
+        def _has_valid_query_token(self) -> bool:
+            qs = parse_qs(urlparse(self.path).query, keep_blank_values=False)
+            tok = qs.get("token", [""])[0]
+            return bool(tok) and secrets.compare_digest(tok, session_token)
+
+        def _send_bytes(
+            self,
+            code: int,
+            content_type: str,
+            data: bytes,
+            extra_headers: list[tuple[str, str]] | None = None,
+        ) -> None:
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            for h_name, h_val in extra_headers or []:
+                self.send_header(h_name, h_val)
             self.end_headers()
             self.wfile.write(data)
 
@@ -4800,6 +4843,14 @@ def create_serve_httpd(
             path = urlparse(self.path).path
             try:
                 if path in ("/", "/kanban.html"):
+                    extra_headers: list[tuple[str, str]] = []
+                    if not self._has_valid_session():
+                        if not self._has_valid_query_token():
+                            self._send_json(401, {"ok": False, "error": "Session non autorisée"})
+                            return
+                        extra_headers.append(
+                            ("Set-Cookie", f"kanban_session={session_token}; HttpOnly; SameSite=Strict; Path=/")
+                        )
                     cfg = load_config(board_dir)
                     active, archived = load_all_records(board_dir)
                     enriched = enrich_records(active, archived, cfg, today_str=today_str)
@@ -4812,10 +4863,21 @@ def create_serve_httpd(
                         csrf_token=csrf_token,
                         script_nonce=self._script_nonce,
                     )
-                    self._send_bytes(200, "text/html; charset=utf-8", page.encode("utf-8"))
+                    self._send_bytes(
+                        200,
+                        "text/html; charset=utf-8",
+                        page.encode("utf-8"),
+                        extra_headers=extra_headers,
+                    )
                 elif path == "/api/state":
+                    if not self._has_valid_session():
+                        self._send_json(401, {"ok": False, "error": "Session non autorisée"})
+                        return
                     self._send_json(200, current_payload())
                 elif path.startswith("/attachments/"):
+                    if not self._has_valid_session():
+                        self._send_json(401, {"ok": False, "error": "Session non autorisée"})
+                        return
                     parts = [p for p in path.split("/") if p]
                     if len(parts) != 3 or not re.fullmatch(r"[A-Za-z0-9_-]+", parts[1]):
                         self._send_json(404, {"ok": False, "error": "Pièce jointe introuvable"})
@@ -4828,12 +4890,17 @@ def create_serve_httpd(
                     if ext not in SAFE_ATTACHMENT_MIME_TYPES:
                         self._send_json(403, {"ok": False, "error": "Type de fichier non autorisé"})
                         return
-                    att_root_str = os.path.normpath(os.path.realpath(str(board_dir / "attachments")))
+                    raw_att_root = board_dir / "attachments"
+                    if _is_link_or_junction(raw_att_root):
+                        self._send_json(404, {"ok": False, "error": "Pièce jointe introuvable"})
+                        return
+                    att_root_str = os.path.normpath(os.path.realpath(str(raw_att_root)))
                     att_dir_str = os.path.normpath(os.path.join(att_root_str, tid_seg))
                     if (
                         not att_dir_str.startswith(att_root_str + os.sep)
                         or not os.path.isdir(att_dir_str)
                         or os.path.islink(att_dir_str)
+                        or (hasattr(os.path, "isjunction") and os.path.isjunction(att_dir_str))
                         or os.path.normpath(os.path.realpath(att_dir_str)) != att_dir_str
                     ):
                         self._send_json(404, {"ok": False, "error": "Pièce jointe introuvable"})
@@ -4899,6 +4966,11 @@ def create_serve_httpd(
             if path not in ("/api/action", "/api/upload"):
                 self._drain_small_body()
                 self._send_json(404, {"ok": False, "error": "Endpoint introuvable"})
+                return
+
+            if not self._has_valid_session():
+                self._drain_small_body()
+                self._send_json(401, {"ok": False, "error": "Session non autorisée"})
                 return
 
             token = self.headers.get("X-Kanban-Token", "")
@@ -5034,6 +5106,7 @@ def create_serve_httpd(
             last_err = exc
     if server is None:
         raise KanbanError(f"Impossible de démarrer le serveur local sur le port {port} : {last_err}")
+    server.session_token = session_token
     return server, csrf_token
 
 
@@ -5489,15 +5562,13 @@ def main(argv: list[str] | None = None) -> int:
                 allow_port_fallback=not args.strict_port,
             )
             actual_port = httpd.server_address[1]
-            url = f"http://127.0.0.1:{actual_port}/kanban.html"
+            url = f"http://127.0.0.1:{actual_port}/kanban.html?token={httpd.session_token}"
             if args.port and actual_port != args.port:
                 print(f"Port {args.port} déjà utilisé ; bascule automatique sur le port {actual_port}.", flush=True)
             print(f"Serveur Kanban interactif prêt sur {url}", flush=True)
             if args.open_browser:
-                try:
+                with contextlib.suppress(OSError, webbrowser.Error):
                     webbrowser.open(url)
-                except Exception:
-                    pass
             try:
                 httpd.serve_forever()
             except KeyboardInterrupt:

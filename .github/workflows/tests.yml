@@ -46,7 +46,13 @@ jobs:
               throw "Missing SKILL.md in $($dir.Name)"
             }
             $md = Get-Content -LiteralPath $mdPath -Raw -Encoding UTF8
-            if ($md -notmatch "(?ms)^---\r?\n.*?^name:\s*$($dir.Name)\s*\r?\n.*?^description:") {
+            $fmMatch = [regex]::Match($md, "(?ms)\A---\r?\n(.*?)\r?\n---(?:\r?\n|\z)")
+            if (!$fmMatch.Success) {
+              throw "Missing or unclosed leading frontmatter in $($dir.Name)/SKILL.md"
+            }
+            $fmBlock = $fmMatch.Groups[1].Value
+            $escapedName = [regex]::Escape($dir.Name)
+            if ($fmBlock -notmatch "(?m)^name:\s*['""]?$escapedName['""]?\s*$" -or $fmBlock -notmatch "(?m)^description:\s*\S") {
               throw "Invalid frontmatter in $($dir.Name)/SKILL.md"
             }
           }
@@ -74,6 +80,10 @@ jobs:
       - name: Run check-test-diff anti-sabotage tests (Node stdlib, 0 USD)
         shell: pwsh
         run: node --test ./tests/test-check-test-diff.mjs
+
+      - name: Run audit-contexte tests (Node stdlib, 0 USD)
+        shell: pwsh
+        run: node ./skills/audit-contexte/tests/audit-contexte.mjs
 
       - name: Run packaging and manifest validation tests (Python stdlib, 0 USD)
         shell: pwsh

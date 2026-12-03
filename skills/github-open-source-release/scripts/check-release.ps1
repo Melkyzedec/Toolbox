@@ -3,7 +3,12 @@ param(
     [string]$GitRoot,
     [switch]$Fast,
     [switch]$CheckDependencies,
-    [switch]$CheckTestDiff
+    [switch]$CheckGitleaks,
+    [switch]$CheckTestDiff,
+    [string]$TestDiffBase,
+    [string]$PrivateTermsPath,
+    [string]$HistoryAllowlistPath,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string[]]$AllowedBinarySha256 = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +18,9 @@ $MaxArchiveEntries = 10000
 $MaxArchiveUncompressedBytes = 524288000 # 500 MiB
 $MaxScannableTextBytes = 10485760 # 10 MiB
 $MaxBufferedEntryBytes = 104857600 # 100 MiB: largest archive entry held in memory (nested archive or text)
+$StrictUtf8 = [Text.UTF8Encoding]::new($false, $true)
+$StrictUtf16LE = [Text.UnicodeEncoding]::new($false, $false, $true)
+$StrictUtf16BE = [Text.UnicodeEncoding]::new($true, $false, $true)
 
 # Dynamic pattern construction so self-scans of check-release.ps1 never trigger false positives.
 $PrivateWinCursorRegex = '(?i)\b[A-Z]:' + '[\\/]+' + 'CUR' + 'SOR[\\/]+'
@@ -55,6 +63,32 @@ $SastEvalAtobRegex = '(?i)\bev' + 'al\s*\(\s*(?:at' + 'ob|Buffer\.from)\s*\('
 $SastFuncCtorRegex = '(?i)\bnew\s+Func' + 'tion\s*\(\s*["'']return\b|\bFunc' + 'tion\s*\(\s*["'']return\b'
 $SastChildExecB64Regex = '(?i)child_' + 'process\s*\.\s*(?:exec|execSync)\s*\([^\r\n)]*(?:base64|-enc|-EncodedCommand)'
 
+# Commit and tag messages must never credit an assistant as author or helper (MIS-2026-071). Citing an
+# assistant as a tool ("skill pour Claude Desktop", "compatible avec Codex") stays allowed: a credit needs an
+# authorship verb or phrase directly followed by an assistant name. French accents are written as \u escapes.
+$AssistantNamePattern = '(?:claude(?:[ -]?code)?|anthropic|gemini|antigravity|codex|open ?ai|chat ?gpt|gpt-?\d[\w.-]*' +
+    '|(?:github )?copilot|cursor[ -](?:ai|agent)|windsurf|devin|aider|bard|mistral(?: ai)?|llama|deepseek|grok' +
+    '|perplexity|(?:ai|ia) assistant|assistant (?:ia|ai|de code|de codage)|coding assistant|language model' +
+    '|mod\u00e8le de langage|intelligence artificielle|artificial intelligence|ia|ai|llm)\b'
+$AttributionVerbPattern = '(?:co-?)?(?:developed|written|authored|coded|created|built|generated|produced|made|implemented' +
+    '|drafted|programmed|assisted|helped|aided|refactored|designed' +
+    '|d[e\u00e9]velopp[e\u00e9]|cod\u00e9|[e\u00e9]crit|r[e\u00e9]dig[e\u00e9]|g[e\u00e9]n[e\u00e9]r[e\u00e9]|r[e\u00e9]alis[e\u00e9]' +
+    '|cr[e\u00e9]{2}|con[c\u00e7]u|produit|fait|aid[e\u00e9]|assist[e\u00e9]|programm[e\u00e9]|impl[e\u00e9]ment[e\u00e9])(?:e|es|s)?'
+$AttributionPrepPattern = '(?:by|with|using|via|par|avec|gr[a\u00e2]ce\s+[a\u00e0]|[a\u00e0]\s+l[''\u2019]aide\s+d[e''\u2019]' +
+    '|au\s+moyen\s+d[e''\u2019])'
+$AttributionPhrasePattern = '(?:with\s+(?:the\s+)?(?:help|assistance|support)\s+(?:of|from)|thanks\s+to|courtesy\s+of|powered\s+by' +
+    '|avec\s+l[''\u2019]aide\s+d[e''\u2019]|avec\s+le\s+concours\s+d[e''\u2019]|gr[a\u00e2]ce\s+[a\u00e0]|propuls[e\u00e9]e?s?\s+par)'
+# "by Max and Claude" is a credit too; "by Max for Claude users" is not.
+$AttributionTargetPattern = '\s*(?:[^\s,;.]+\s+(?:and|et|&)\s+)?[\[\(\u00ab"''\u201c*_\s]*' +
+    '(?:(?:the|le|la|les|un|une|an?|notre|our|mon|my)\s+|l[''\u2019]\s*)?' + $AssistantNamePattern
+$AttributionPhraseRegex = '(?i)\b(?:' + $AttributionVerbPattern + '\s+' + $AttributionPrepPattern + '|' +
+    $AttributionPhrasePattern + ')' + $AttributionTargetPattern
+# Trailers: Claude-Session, Codex-Run... always; Co-Authored-By and the like when they name an assistant.
+$AttributionTrailerKeyRegex = '(?im)^\s*(?:claude|codex|gemini|openai|copilot|anthropic|chatgpt|antigravity)-[\w-]+\s*:'
+$AttributionTrailerRegex = '(?im)^\s*(?:co-authored-by|co-developed-by|assisted-by|generated-by|generated-with|made-with' +
+    '|helped-by|written-by|authored-by|developed-by|ai-assisted-by|suggested-by|reviewed-by|signed-off-by)\s*:[^\r\n]*'
+$AttributionTrailerValueRegex = '(?i)\b' + $AssistantNamePattern + '|@(?:anthropic|openai)\.com\b'
+
 function Invoke-NativeQuiet {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
@@ -87,16 +121,45 @@ function Invoke-NativeCaptureStdout {
     }
 }
 
+# Native output decoded as UTF-8, so accented commit messages are read as written.
+function Invoke-NativeCaptureUtf8 {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string[]]$ArgumentList = @()
+    )
+
+    $previousEncoding = $null
+    try { $previousEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { $previousEncoding = $null }
+    try {
+        return Invoke-NativeCaptureStdout -FilePath $FilePath -ArgumentList $ArgumentList
+    } finally {
+        if ($previousEncoding) { try { [Console]::OutputEncoding = $previousEncoding } catch { } }
+    }
+}
+
+# Throws without echoing the message: the reason alone is reported.
+function Assert-NoAssistantAttribution {
+    param([string]$Text)
+    if (!$Text) { return }
+    if ($Text -match $AttributionPhraseRegex -or $Text -match $AttributionTrailerKeyRegex) {
+        throw 'git-assistant-attribution'
+    }
+    foreach ($trailer in [regex]::Matches($Text, $AttributionTrailerRegex)) {
+        if ($trailer.Value -match $AttributionTrailerValueRegex) { throw 'git-assistant-attribution' }
+    }
+}
+
 function Assert-PublicPath {
     param([string]$RelativePath)
 
     $entry = $RelativePath.Replace('\', '/').TrimEnd('/')
-    if (!$entry -or $entry.Contains(':') -or $entry -match '(^|/)([. ]+)?(/|$)|[. ](/|$)') {
+    if (!$entry -or $entry.Contains(':') -or $entry -match '[\x00-\x1F\uFFFD]|(^|/)([. ]+)?(/|$)|[. ](/|$)') {
         throw 'unsafe-entry'
     }
     if ($entry -match '(?i)(^|/)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.[^/]*)?(/|$)') {
         throw 'unsafe-entry'
     }
+    if ($entry -match '(?i)(^|/)00-BRUT-CLIENT(/|$)') { throw 'private-entry' }
     if ($entry -match '(?i)(^|/)(\.git|\.memento|\.local|\.gitleaksignore|\.ssh|\.aws|\.gnupg)(/|$)' -or
         $entry -match '(?i)(^|/)\.env($|\.(?!example$))|\.(sqlite3?|db|pem|pfx|key|p12|keystore|jks|kdbx|ovpn)(-(wal|shm|journal))?$' -or
         $entry -match '(?i)\.tfstate(\.backup)?$|(^|/)(\.docker/config\.json|\.kube/config|\.htpasswd)$' -or
@@ -120,40 +183,74 @@ function Get-PublicFiles {
     }
 }
 
-$TextExtensionRegex = '(?i)\.(md|markdown|rst|txt|text|log|json|jsonc|ipynb|js|mjs|cjs|ts|tsx|jsx|py|ps1|psm1|psd1|sh|bash|zsh|bat|cmd|vbs|yaml|yml|toml|ini|cfg|conf|env|csv|tsv|xml|html|htm|css|sql)$'
+$ArchiveExtensionRegex = '(?i)\.(?:zip|tar|tgz|gz|gzip|7z|rar|bz2|tbz2?|xz|txz|zst|lz4|cab|iso|jar|apk|whl|docx|xlsx|pptx|odt|ods|odp)$'
+$OpaqueExtensionRegex = '(?i)\.(?:pdf|exe|dll|so|dylib|o|obj|pyc|class|wasm|png|jpe?g|gif|webp|ico|bmp|tiff?|woff2?|ttf|otf|mp3|wav|flac|mp4|mov|webm|avi)$'
 
 function Test-ZipMagic {
     param([byte[]]$Bytes)
-    return ($Bytes.Length -ge 4 -and $Bytes[0] -eq 0x50 -and $Bytes[1] -eq 0x4B -and $Bytes[2] -eq 3 -and $Bytes[3] -eq 4)
+    if ($Bytes.Length -lt 4 -or $Bytes[0] -ne 0x50 -or $Bytes[1] -ne 0x4B) { return $false }
+    return (($Bytes[2] -eq 3 -and $Bytes[3] -eq 4) -or
+        ($Bytes[2] -eq 5 -and $Bytes[3] -eq 6) -or ($Bytes[2] -eq 7 -and $Bytes[3] -eq 8))
 }
 
-# Returns the text to inspect, or $null for a genuine binary file. A text file is never skipped
-# silently: UTF-16 is decoded, and a NUL byte in a text extension does not hide the rest of it.
+function ConvertTo-ScanText {
+    param([byte[]]$Bytes)
+
+    $encoding = $StrictUtf8
+    $offset = 0
+    if ($Bytes.Length -ge 4 -and (('{0:X2}{1:X2}{2:X2}{3:X2}' -f $Bytes[0], $Bytes[1], $Bytes[2], $Bytes[3]) -in @('FFFE0000', '0000FEFF'))) {
+        throw 'unscannable-content'
+    }
+    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) { $encoding = $StrictUtf16LE; $offset = 2 }
+    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) { $encoding = $StrictUtf16BE; $offset = 2 }
+    if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) { $offset = 3 }
+    $checkLen = [Math]::Min($Bytes.Length, 4096)
+    if (!$offset -and $Bytes.Length % 2 -eq 0 -and [Array]::IndexOf($Bytes, [byte]0, 0, $checkLen) -ge 0) {
+        $nulOdd = 0; $nulEven = 0
+        for ($i = 0; $i -lt $checkLen; $i++) {
+            if ($Bytes[$i] -eq 0) { if ($i % 2) { $nulOdd++ } else { $nulEven++ } }
+        }
+        if ($nulOdd -ge [Math]::Max(2, $checkLen * 0.2) -and $nulEven -le $nulOdd / 10) { $encoding = $StrictUtf16LE }
+        if ($nulEven -ge [Math]::Max(2, $checkLen * 0.2) -and $nulOdd -le $nulEven / 10) { $encoding = $StrictUtf16BE }
+    }
+    try { $text = $encoding.GetString($Bytes, $offset, $Bytes.Length - $offset) }
+    catch { throw 'unscannable-content' }
+    if ($text -match '[\x00-\x08\x0B\x0E-\x1F\x7F]') { throw 'unscannable-content' }
+    return $text
+}
+
 function Get-ScanText {
     param([byte[]]$Bytes, [string]$Name)
 
-    if ($null -eq $Bytes -or $Bytes.Length -eq 0) { return $null }
-    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) { return [Text.Encoding]::Unicode.GetString($Bytes, 2, $Bytes.Length - 2) }
-    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) { return [Text.Encoding]::BigEndianUnicode.GetString($Bytes, 2, $Bytes.Length - 2) }
-    $checkLen = [Math]::Min($Bytes.Length, 4096)
-    $nulOdd = 0; $nulEven = 0
-    for ($i = 0; $i -lt $checkLen; $i++) {
-        if ($Bytes[$i] -eq 0) { if ($i % 2) { $nulOdd++ } else { $nulEven++ } }
+    try {
+        if ($Name -match $ArchiveExtensionRegex) { throw 'unscannable-archive' }
+        if ($Name -match $OpaqueExtensionRegex -or
+            ($Bytes.Length -ge 5 -and [Text.Encoding]::ASCII.GetString($Bytes, 0, 5) -eq '%PDF-')) {
+            throw 'unscannable-content'
+        }
+        if (!$Bytes.Length) { return '' }
+        return (ConvertTo-ScanText -Bytes $Bytes)
+    } catch {
+        # A reviewed exception applies to these exact bytes, independent of the file extension.
+        if ($AllowedBinarySha256.Count) {
+            $sha256 = [Security.Cryptography.SHA256]::Create()
+            try { $hash = [BitConverter]::ToString($sha256.ComputeHash($Bytes)).Replace('-', '') }
+            finally { $sha256.Dispose() }
+            if ($hash -in $AllowedBinarySha256) { return $null }
+        }
+        throw
     }
-    if (($nulOdd + $nulEven) -eq 0) { return [Text.Encoding]::UTF8.GetString($Bytes) }
-    if ($nulOdd -ge ($checkLen / 2) * 0.4 -and $nulEven -le $nulOdd / 10) { return [Text.Encoding]::Unicode.GetString($Bytes) }
-    if ($nulEven -ge ($checkLen / 2) * 0.4 -and $nulOdd -le $nulEven / 10) { return [Text.Encoding]::BigEndianUnicode.GetString($Bytes) }
-    if ($Name -match $TextExtensionRegex) { return [Text.Encoding]::UTF8.GetString($Bytes).Replace([string][char]0, '') }
-    return $null
 }
 
 function Assert-SafeEmailsInLine {
     param(
         [string]$Line,
-        [string]$ErrorReason = 'dlp-pii'
+        [string]$ErrorReason = 'dlp-pii',
+        [switch]$History
     )
 
     foreach ($m in [regex]::Matches($Line, $EmailExtractRegex)) {
+        if ($History -and (Test-HistoryAllowed $m.Value)) { continue }
         $localPart = $m.Groups[1].Value
         $domainPart = $m.Groups[2].Value
         # A CANARY_TEST_ local part does not make a real mailbox fictitious: only reserved domains pass.
@@ -179,8 +276,92 @@ function Assert-NoHardcodedCredential {
     }
 }
 
+$script:PrivateTermRegexes = @()
+$script:HistoryAllowlist = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+
+# A history exception is the SHA-256 (hex) of the exact matched value, never the value itself (MIS-2026-072).
+function Get-ValueFingerprint {
+    param([string]$Value)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Value)) | ForEach-Object { $_.ToString('x2') }) }
+    finally { $sha.Dispose() }
+}
+
+function Test-HistoryAllowed {
+    param([string]$Value)
+    if (!$script:HistoryAllowlist.Count) { return $false }
+    return $script:HistoryAllowlist.Contains((Get-ValueFingerprint $Value))
+}
+
+function Resolve-HistoryAllowlist {
+    param([string]$ListPath, [System.IO.FileSystemInfo]$Artifact, [string]$SourceRoot)
+
+    if (!(Test-Path -LiteralPath $ListPath -PathType Leaf)) { throw 'invalid-history-allowlist' }
+    $item = Get-Item -LiteralPath $ListPath -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'invalid-history-allowlist' }
+    $full = $item.FullName
+    if ($Artifact.PSIsContainer -and (Test-PathInsideRoot -RootPath $Artifact.FullName -CandidatePath $full)) {
+        throw 'invalid-history-allowlist'
+    }
+    $gitFull = (Get-Item -LiteralPath $SourceRoot -Force).FullName
+    if (Test-PathInsideRoot -RootPath $gitFull -CandidatePath $full) { throw 'invalid-history-allowlist' }
+    foreach ($line in [IO.File]::ReadAllLines($full, [Text.Encoding]::UTF8)) {
+        $entry = $line.Trim()
+        if (!$entry -or $entry.StartsWith('#')) { continue }
+        if ($entry -notmatch '^[0-9A-Fa-f]{64}$') { throw 'invalid-history-allowlist' }
+        [void]$script:HistoryAllowlist.Add($entry)
+    }
+    if (!$script:HistoryAllowlist.Count) { throw 'invalid-history-allowlist' }
+}
+
+function Test-PathInsideRoot {
+    param([string]$RootPath, [string]$CandidatePath)
+    if (!$RootPath -or !$CandidatePath) { return $false }
+    $r = [IO.Path]::GetFullPath($RootPath).TrimEnd([char[]]'/\') + [IO.Path]::DirectorySeparatorChar
+    $c = [IO.Path]::GetFullPath($CandidatePath)
+    return $c.StartsWith($r, [StringComparison]::OrdinalIgnoreCase) -or ($c.TrimEnd([char[]]'/\') -ieq $r.TrimEnd([char[]]'/\'))
+}
+
+function Resolve-PrivateTermRegexes {
+    param([string]$TermsPath, [System.IO.FileSystemInfo]$Artifact, [string]$SourceRoot)
+
+    if (!(Test-Path -LiteralPath $TermsPath -PathType Leaf)) { throw 'invalid-private-terms' }
+    $item = Get-Item -LiteralPath $TermsPath -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'invalid-private-terms' }
+    $full = $item.FullName
+    if ($Artifact.PSIsContainer -and (Test-PathInsideRoot -RootPath $Artifact.FullName -CandidatePath $full)) {
+        throw 'invalid-private-terms'
+    }
+    if ($SourceRoot -and (Test-Path -LiteralPath $SourceRoot -PathType Container)) {
+        $gitFull = (Get-Item -LiteralPath $SourceRoot -Force).FullName
+        if (Test-PathInsideRoot -RootPath $gitFull -CandidatePath $full) { throw 'invalid-private-terms' }
+    }
+    try { $raw = $StrictUtf8.GetString([IO.File]::ReadAllBytes($full)).TrimStart([char]0xFEFF) }
+    catch { throw 'invalid-private-terms' }
+    if ($raw -match '[\x00-\x08\x0B\x0C\x0E-\x1F]') { throw 'invalid-private-terms' }
+    $compiled = [Collections.Generic.List[string]]::new()
+    foreach ($line in ($raw -split '\r?\n')) {
+        $t = $line.Trim().Normalize([Text.NormalizationForm]::FormC)
+        if (!$t -or $t.StartsWith('#')) { continue }
+        if ($t.Length -lt 3) { throw 'invalid-private-terms' }
+        $esc = [regex]::Escape($t)
+        $compiled.Add("(?i)(?<![\p{L}\p{M}\p{N}])$esc(?![\p{L}\p{M}\p{N}])")
+    }
+    if ($compiled.Count -eq 0) { throw 'invalid-private-terms' }
+    return $compiled.ToArray()
+}
+
+function Assert-NoPrivateTermsInLine {
+    param([string]$Line)
+    if (!$Line -or !$script:PrivateTermRegexes.Count) { return }
+    $normalized = $Line.Normalize([Text.NormalizationForm]::FormC)
+    foreach ($rx in $script:PrivateTermRegexes) {
+        if ($normalized -match $rx) { throw 'dlp-private-term' }
+    }
+}
+
 function Invoke-DlpCheckOnText {
-    param([string]$Text, [string]$Name)
+    param([string]$Text, [string]$Name, [switch]$History)
 
     foreach ($line in ($Text -split "\r?\n")) {
         if (!$line) { continue }
@@ -193,11 +374,16 @@ function Invoke-DlpCheckOnText {
                 if ($m.Value -inotmatch 'CANARY_TEST_') { throw 'dlp-private-path' }
             }
         }
-        if ($line -match $IbanFrRegex -or $line -match $NirFrRegex -or $line -match $PhoneFrRegex) {
-            throw 'dlp-pii'
+        foreach ($piiRegex in @($IbanFrRegex, $NirFrRegex, $PhoneFrRegex)) {
+            foreach ($m in [regex]::Matches($line, $piiRegex)) {
+                # Only a listed fingerprint, and only in the Git history, exempts a value.
+                if ($History -and (Test-HistoryAllowed $m.Value)) { continue }
+                throw 'dlp-pii'
+            }
         }
-        Assert-SafeEmailsInLine -Line $line -ErrorReason 'dlp-pii'
+        Assert-SafeEmailsInLine -Line $line -ErrorReason 'dlp-pii' -History:$History
         Assert-NoHardcodedCredential -Line $line -Name $Name
+        Assert-NoPrivateTermsInLine -Line $line
     }
 }
 
@@ -285,7 +471,8 @@ function Inspect-ZipArchive {
         [Parameter(Mandatory = $true)][IO.Compression.ZipArchive]$Archive,
         [int]$Depth,
         [hashtable]$Stats,
-        [string]$Mode
+        [string]$Mode,
+        [switch]$History
     )
 
     if ($Depth -gt $MaxArchiveDepth) { throw 'archive-too-deep' }
@@ -298,12 +485,14 @@ function Inspect-ZipArchive {
         $norm = $entry.FullName.Replace('\', '/').TrimEnd('/')
         if (!$entries.Add($norm)) { throw 'duplicate-entry' }
         if (Test-ZipSymlinkEntry $entry) { throw 'linked-entry' }
-        if ($Mode -eq 'dlp') { Assert-SafeEmailsInLine -Line $entry.FullName -ErrorReason 'dlp-pii' }
+        if ($Mode -eq 'dlp') {
+            Assert-SafeEmailsInLine -Line $entry.FullName -ErrorReason 'dlp-pii' -History:$History
+            Assert-NoPrivateTermsInLine -Line $entry.FullName
+        }
         if (!$entry.Name) { continue }
         $localFiles++
         $Stats.declaredBytes += [int64]$entry.Length
         if ($Stats.declaredBytes -gt $MaxArchiveUncompressedBytes) { throw 'archive-too-large' }
-        if ($entry.Length -le 0) { continue }
 
         $read = Read-ZipEntryBounded -Entry $entry -Stats $Stats
         # Any ZIP container (.zip, Office and OpenDocument files, renamed archives) is opened by its signature.
@@ -315,7 +504,7 @@ function Inspect-ZipArchive {
                 try {
                     $nested = [IO.Compression.ZipArchive]::new($nestedStream, [IO.Compression.ZipArchiveMode]::Read, $false)
                 } catch { throw 'unscannable-archive' }
-                Inspect-ZipArchive -Archive $nested -Depth ($Depth + 1) -Stats $Stats -Mode $Mode | Out-Null
+                Inspect-ZipArchive -Archive $nested -Depth ($Depth + 1) -Stats $Stats -Mode $Mode -History:$History | Out-Null
             } finally {
                 if ($nested) { $nested.Dispose() } else { $nestedStream.Dispose() }
             }
@@ -323,13 +512,12 @@ function Inspect-ZipArchive {
         }
         if ($Mode -eq 'layout') { continue }
         if ($null -eq $read.bytes -or $read.length -gt $MaxScannableTextBytes) {
-            if ($entry.Name -match $TextExtensionRegex) { throw 'unscanned-text-file' }
-            continue
+            throw 'unscanned-text-file'
         }
         $text = Get-ScanText -Bytes $read.bytes -Name $entry.Name
         if ($null -eq $text) { continue }
         if ($Mode -eq 'dlp') {
-            Invoke-DlpCheckOnText -Text $text -Name $entry.Name
+            Invoke-DlpCheckOnText -Text $text -Name $entry.Name -History:$History
         } elseif ($Mode -eq 'sast') {
             Invoke-SastCheckOnText -Text $text -RelativePath $entry.FullName
         }
@@ -365,8 +553,10 @@ function Invoke-ArtifactScan {
         foreach ($file in $files) {
             $relative = $file.FullName.Substring($Item.FullName.Length).TrimStart([char[]]'/\').Replace('\', '/')
             # A personal address in a file name is published as surely as one in the file content.
-            if ($Mode -eq 'dlp') { Assert-SafeEmailsInLine -Line $relative -ErrorReason 'dlp-pii' }
-            if ($file.Length -le 0) { continue }
+            if ($Mode -eq 'dlp') {
+                Assert-SafeEmailsInLine -Line $relative -ErrorReason 'dlp-pii'
+                Assert-NoPrivateTermsInLine -Line $relative
+            }
             if (Test-ZipMagic ([byte[]](Read-FileHead $file.FullName))) {
                 $archive = Open-ZipFileOrBlock $file.FullName
                 try {
@@ -376,9 +566,7 @@ function Invoke-ArtifactScan {
             }
             if ($Mode -eq 'layout') { continue }
             if ($file.Length -gt $MaxScannableTextBytes) {
-                # A text file too large to inspect blocks the check instead of passing in silence.
-                if ($file.Name -match $TextExtensionRegex) { throw 'unscanned-text-file' }
-                continue
+                throw 'unscanned-text-file'
             }
             $text = Get-ScanText -Bytes ([IO.File]::ReadAllBytes($file.FullName)) -Name $file.Name
             if ($null -eq $text) { continue }
@@ -440,7 +628,8 @@ function Get-ArtifactEvidence {
 }
 
 function Resolve-GitleaksScanner {
-    if ($env:GITLEAKS_PATH -and (Test-Path -LiteralPath $env:GITLEAKS_PATH -PathType Leaf)) {
+    if ($env:GITLEAKS_PATH) {
+        if (!(Test-Path -LiteralPath $env:GITLEAKS_PATH -PathType Leaf)) { throw 'scanner-unavailable' }
         return (Get-Item -LiteralPath $env:GITLEAKS_PATH -Force).FullName
     }
     $localCandidates = @(
@@ -460,18 +649,50 @@ function Resolve-GitleaksScanner {
 }
 
 function Invoke-SecretScan {
-    param([string]$Mode, [string]$Target, [string[]]$Options = @())
+    param([string]$Mode, [string]$Target, [string]$Policy = $config, [string]$FindingsReason = 'secret-pattern')
 
     # Never forward findings, excerpts or paths to the assistant's output.
     $flags = @(
         '--no-banner', '--redact=100', '--ignore-gitleaks-allow', '--exit-code=23',
         '--gitleaks-ignore-path', (Join-Path $PSScriptRoot 'no-local-exceptions'),
-        '--config', $config, '--max-archive-depth=3', '--max-decode-depth=2', '--timeout=120'
+        '--config', $Policy, '--max-archive-depth=3', '--max-decode-depth=2', '--timeout=120'
     )
-    $allArgs = @($Mode) + $flags + $Options + @('--', $Target)
+    if ($Mode -eq 'git') { $flags += $GitScanLogOpts }
+    $allArgs = @($Mode) + $flags + @('--', $Target)
     $code = Invoke-NativeQuiet -FilePath $scanner -ArgumentList $allArgs
-    if ($code -eq 23) { throw 'secret-pattern' }
+    if ($code -eq 23) { throw $FindingsReason }
     if ($code -ne 0) { throw 'scanner-error' }
+}
+
+function Get-VerifiedScannerVersion {
+    $prefix = Join-Path ([IO.Path]::GetTempPath()) ('CANARY_TEST_scanner_' + [guid]::NewGuid().ToString('N'))
+    $sample = "$prefix.txt"
+    $policy = "$prefix.toml"
+    try {
+        $marker = 'CANARY_TEST_' + [guid]::NewGuid().ToString('N')
+        [IO.File]::WriteAllText($sample, $marker)
+        $rule = @"
+[[rules]]
+id = "release-scanner-canary"
+description = "Mandatory synthetic scanner check"
+regex = '$marker'
+"@
+        [IO.File]::WriteAllText($policy, $rule)
+        $blocked = $false
+        try { Invoke-SecretScan -Mode dir -Target $sample -Policy $policy -FindingsReason 'scanner-canary-detected' }
+        catch { $blocked = $_.Exception.Message -eq 'scanner-canary-detected' }
+        if (!$blocked) { throw 'scanner-canary-failed' }
+    } finally {
+        [IO.File]::Delete($sample)
+        [IO.File]::Delete($policy)
+    }
+
+    $version = Invoke-NativeCaptureStdout -FilePath $scanner -ArgumentList @('version')
+    $value = ([string]($version.output -join "`n")).Trim()
+    if ($version.exitCode -ne 0 -or $value -cnotmatch '^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$') {
+        throw 'scanner-version-unavailable'
+    }
+    return $value
 }
 
 function Invoke-DependencyScan {
@@ -495,11 +716,150 @@ function Invoke-DependencyScan {
     throw 'dependency-scanner-error'
 }
 
+function Invoke-GitleaksScan {
+    param([System.IO.FileSystemInfo]$Artifact, [string]$SourceRoot)
+
+    if ($SourceRoot) {
+        $target = Resolve-GitRoot $SourceRoot
+        if ($Fast) { Get-GitHistoryBlobs -Repo $target | Out-Null }
+        $mode = 'git'
+    } elseif ($Artifact.PSIsContainer) {
+        $target = $Artifact.FullName
+        $mode = 'dir'
+    } else {
+        throw 'gitleaks-source-required'
+    }
+    try { Invoke-SecretScan -Mode $mode -Target $target -FindingsReason 'gitleaks-findings' }
+    catch {
+        if ($_.Exception.Message -eq 'scanner-error') { throw 'gitleaks-scanner-error' }
+        throw
+    }
+    return 'checked'
+}
+
+function Resolve-GitRoot {
+    param([string]$Path)
+
+    if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Container)) { throw 'invalid-git-root' }
+    $resolved = (Get-Item -LiteralPath $Path -Force).FullName
+    $top = Invoke-NativeCaptureUtf8 -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $resolved, 'rev-parse', '--show-toplevel'))
+    $gitTop = [string]($top.output -join "`n")
+    if ($top.exitCode -ne 0 -or !$gitTop -or [IO.Path]::GetFullPath($gitTop) -ine $resolved) { throw 'invalid-git-root' }
+    return $resolved
+}
+
+function Get-GitHistoryBlobs {
+    param([string]$Repo)
+
+    # Raw changes preserve the exact path and both object IDs, including on deletions and merges.
+    $raw = Invoke-NativeCaptureUtf8 -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $Repo,
+        'log', '--no-show-signature', '--all', '--full-history', '--root', '--diff-merges=separate',
+        '--no-renames', '--no-abbrev', '--no-ext-diff', '--no-textconv', '--no-color', '--no-notes',
+        '--no-decorate', '--format=', '--raw', '-z'))
+    if ($raw.exitCode -ne 0) { throw 'git-history-unavailable' }
+    $fields = ($raw.output -join "`n").Split([char]0)
+    if ($fields[-1] -ne '' -or $fields.Count % 2 -ne 1) { throw 'git-history-unavailable' }
+    $blobs = [Collections.Generic.Dictionary[string,Collections.Generic.HashSet[string]]]::new([StringComparer]::Ordinal)
+    $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    for ($i = 0; $i -lt $fields.Count - 1; $i += 2) {
+        $change = [regex]::Match($fields[$i].TrimStart("`n"), '^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) [ADMT]$')
+        if (!$change.Success) { throw 'git-history-unavailable' }
+        $path = $fields[$i + 1]
+        Assert-PublicPath $path
+        $null = $paths.Add($path)
+        foreach ($side in 1, 2) {
+            # A Git submodule points to a commit in a separate repository.
+            if ($change.Groups[$side].Value -in @('000000', '160000')) { continue }
+            $id = $change.Groups[$side + 2].Value
+            if (!$blobs.ContainsKey($id)) { $blobs[$id] = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
+            $null = $blobs[$id].Add($path)
+        }
+    }
+    return @{ paths = $paths; blobs = $blobs }
+}
+
+function Invoke-GitBlobDlp {
+    param([string]$Repo, $Blobs)
+
+    if (!$Blobs.Count) { return }
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+    $startInfo.Arguments = ($GitSafeArgs -join ' ') + ' cat-file --batch'
+    $startInfo.WorkingDirectory = $Repo
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardInput = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($startInfo)
+    try {
+        $drain = $process.StandardError.ReadToEndAsync()
+        $process.StandardInput.NewLine = "`n"
+        $reader = [IO.BinaryReader]::new($process.StandardOutput.BaseStream)
+        $archiveStats = New-ArchiveStats
+        foreach ($id in $Blobs.Keys) {
+            $process.StandardInput.WriteLine($id)
+            $process.StandardInput.Flush()
+            $header = [Text.StringBuilder]::new()
+            while (($byte = $reader.ReadByte()) -ne 10) {
+                if ($header.Length -ge 120) { throw 'git-history-unavailable' }
+                $null = $header.Append([char]$byte)
+            }
+            if ($header.ToString() -cnotmatch "^$id blob ([0-9]+)$") { throw 'git-history-unavailable' }
+            $length = [int64]$Matches[1]
+            if ($length -gt $MaxScannableTextBytes) { throw 'unscanned-text-file' }
+            $bytes = $reader.ReadBytes([int]$length)
+            if ($bytes.Length -ne $length -or $reader.ReadByte() -ne 10) { throw 'git-history-unavailable' }
+            if (Test-ZipMagic $bytes) {
+                $stream = [IO.MemoryStream]::new($bytes, $false)
+                $archive = $null
+                try {
+                    try { $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read, $false) }
+                    catch { throw 'unscannable-archive' }
+                    Inspect-ZipArchive -Archive $archive -Depth 1 -Stats $archiveStats -Mode dlp -History | Out-Null
+                } finally {
+                    if ($archive) { $archive.Dispose() } else { $stream.Dispose() }
+                }
+                continue
+            }
+            # A shared blob can have different names, and configuration rules depend on the name.
+            foreach ($path in $Blobs[$id]) {
+                $name = [IO.Path]::GetFileName($path)
+                $content = Get-ScanText -Bytes $bytes -Name $name
+                if ($null -ne $content) { Invoke-DlpCheckOnText -Text $content -Name $name -History }
+            }
+        }
+        $process.StandardInput.Close()
+        $process.WaitForExit()
+        $null = $drain.GetAwaiter().GetResult()
+        if ($process.ExitCode -ne 0) { throw 'git-history-unavailable' }
+    } finally {
+        if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        $process.Dispose()
+    }
+}
+
 # Read-only git calls on a candidate repository: never let its configuration start a helper program.
-$GitSafeArgs = @('--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false')
+$GitSafeArgs = @('--no-optional-locks', '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'log.showSignature=false')
+$GitScanLogOpts = '--log-opts=--all --full-history --no-ext-diff --no-textconv --no-show-signature --no-color --no-notes --diff-merges=separate'
+$savedLazyFetch = $env:GIT_NO_LAZY_FETCH
+$env:GIT_NO_LAZY_FETCH = '1'
 
 $stage = 'artifact-layout'
 try {
+    # A base that would be ignored or read as an option is refused instead of silently narrowing the check.
+    if ($PSBoundParameters.ContainsKey('TestDiffBase')) {
+        $stage = 'test-diff-setup'
+        if (!$CheckTestDiff -or $TestDiffBase -notmatch '^(?!-)[A-Za-z0-9_./~^@{}-]{1,200}\z') {
+            throw 'invalid-test-diff-base'
+        }
+        $stage = 'artifact-layout'
+    }
+    if ($CheckTestDiff) {
+        $stage = 'test-diff-setup'
+        $testRoot = Resolve-GitRoot $GitRoot
+    }
+    $stage = 'artifact-layout'
     $artifact = Get-Item -LiteralPath $ArtifactPath -Force
     $evidence = Get-ArtifactEvidence $artifact
     Invoke-ArtifactScan -Item $artifact -Mode 'layout' | Out-Null
@@ -508,6 +868,21 @@ try {
     $scanner = Resolve-GitleaksScanner
     $config = Join-Path $PSScriptRoot 'release-secrets.toml'
     if (!(Test-Path -LiteralPath $config -PathType Leaf)) { throw 'missing-policy' }
+
+    $checks = [ordered]@{}
+    $checks.gitleaksVersion = Get-VerifiedScannerVersion
+    if ($PrivateTermsPath) {
+        $stage = 'private-terms-setup'
+        $script:PrivateTermRegexes = Resolve-PrivateTermRegexes -TermsPath $PrivateTermsPath -Artifact $artifact -SourceRoot $GitRoot
+        $checks.privateTerms = 'checked'
+    }
+    if ($PSBoundParameters.ContainsKey('HistoryAllowlistPath')) {
+        $stage = 'history-allowlist-setup'
+        # The exceptions only make sense where the history is read: full mode with -GitRoot.
+        if ($Fast -or !$GitRoot -or !$HistoryAllowlistPath) { throw 'invalid-history-allowlist' }
+        Resolve-HistoryAllowlist -ListPath $HistoryAllowlistPath -Artifact $artifact -SourceRoot $GitRoot
+        $checks.historyAllowlist = 'checked'
+    }
 
     $stage = 'artifact-dlp'
     Invoke-ArtifactScan -Item $artifact -Mode 'dlp' | Out-Null
@@ -521,20 +896,27 @@ try {
     $gitHistory = if ($Fast) { 'skipped-fast' } else { 'not-requested' }
     if ($GitRoot -and !$Fast) {
         $stage = 'git-layout'
-        $repo = (Get-Item -LiteralPath $GitRoot -Force).FullName
+        $repo = Resolve-GitRoot $GitRoot
         $shallowRes = Invoke-NativeCaptureStdout -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'rev-parse', '--is-shallow-repository'))
         if ($shallowRes.exitCode -ne 0 -or ([string]($shallowRes.output -join '')).Trim() -ne 'false') { throw 'invalid-or-shallow-git' }
-        $topRes = Invoke-NativeCaptureStdout -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'rev-parse', '--show-toplevel'))
-        $gitTop = ([string]($topRes.output -join '')).Trim()
-        if ($topRes.exitCode -ne 0 -or !$gitTop -or [IO.Path]::GetFullPath($gitTop) -ine $repo) { throw 'invalid-git-root' }
         if (Test-Path -LiteralPath (Join-Path $repo '.gitleaksignore')) { throw 'project-scan-exceptions' }
-        $trackedRes = Invoke-NativeCaptureStdout -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'ls-files', '-z'))
+        $trackedRes = Invoke-NativeCaptureUtf8 -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'ls-files', '-z'))
         if ($trackedRes.exitCode -ne 0) { throw 'git-files-unavailable' }
-        foreach ($entry in (($trackedRes.output -join '') -split [char]0)) {
+        foreach ($entry in (($trackedRes.output -join "`n") -split [char]0)) {
             if ($entry) { Assert-PublicPath $entry }
         }
+        $history = Get-GitHistoryBlobs -Repo $repo
+        # Every commit message of every ref, plus annotated tag messages, credits no assistant.
+        $stage = 'git-attribution'
+        $attrLogRes = Invoke-NativeCaptureUtf8 -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'log', '--no-show-signature', '--encoding=UTF-8', '--all', '--format=%B'))
+        if ($attrLogRes.exitCode -ne 0) { throw 'git-history-unavailable' }
+        $attrTagRes = Invoke-NativeCaptureUtf8 -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'for-each-ref', 'refs/tags', '--format=%(contents)'))
+        if ($attrTagRes.exitCode -ne 0) { throw 'git-history-unavailable' }
+        foreach ($attrOutput in @($attrLogRes.output, $attrTagRes.output)) {
+            Assert-NoAssistantAttribution -Text (@($attrOutput) -join "`n")
+        }
         $stage = 'git-identity'
-        $gitLogRes = Invoke-NativeCaptureStdout -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'log', '--all', '--format=%ae%n%ce%n%B'))
+        $gitLogRes = Invoke-NativeCaptureUtf8 -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'log', '--no-show-signature', '--encoding=UTF-8', '--all', '--format=%ae%n%ce%n%B'))
         if ($gitLogRes.exitCode -ne 0) { throw 'git-history-unavailable' }
         foreach ($logLine in @($gitLogRes.output)) {
             $lineStr = [string]$logLine
@@ -542,31 +924,36 @@ try {
             Assert-SafeEmailsInLine -Line $lineStr -ErrorReason 'git-personal-email'
         }
         $stage = 'git-secrets'
-        Invoke-SecretScan -Mode git -Target $repo -Options @('--log-opts=--all --full-history --no-ext-diff --no-textconv')
-        # Everything ever added to the history and every commit message goes through the DLP rules:
-        # a path or a personal datum removed later is still published with the history.
+        Invoke-SecretScan -Mode git -Target $repo
         $stage = 'git-dlp'
-        $historyRes = Invoke-NativeCaptureStdout -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'log', '--all', '-p', '-U0', '--no-ext-diff', '--no-textconv', '--no-color', '--format=%B'))
-        if ($historyRes.exitCode -ne 0) { throw 'git-history-unavailable' }
-        $added = foreach ($histLine in @($historyRes.output)) {
-            $h = [string]$histLine
-            if (!$h -or $h -match '^(?:diff --git |index |@@ |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index|rename (?:from|to) |copy (?:from|to) |Binary files |\\ No newline)') { continue }
-            if ($h.StartsWith('-')) { continue }
-            if ($h.StartsWith('+')) { $h.Substring(1) } else { $h }
+        Invoke-DlpCheckOnText -Text (@($attrLogRes.output) -join "`n") -History
+        Invoke-DlpCheckOnText -Text (@($attrTagRes.output) -join "`n") -History
+        $names = Invoke-NativeCaptureUtf8 -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'log', '--no-show-signature', '--encoding=UTF-8', '--all', '--format=%an%n%cn'))
+        $refs = Invoke-NativeCaptureUtf8 -FilePath 'git' -ArgumentList ($GitSafeArgs + @('-C', $repo, 'for-each-ref', '--format=%(refname)%0a%(taggername)%0a%(taggeremail)'))
+        if ($names.exitCode -ne 0 -or $refs.exitCode -ne 0) { throw 'git-history-unavailable' }
+        Invoke-DlpCheckOnText -Text (@($names.output) -join "`n") -History
+        Invoke-DlpCheckOnText -Text (@($refs.output) -join "`n") -History
+        foreach ($path in $history.paths) {
+            Assert-SafeEmailsInLine -Line $path -History
+            Assert-NoPrivateTermsInLine -Line $path
         }
-        Invoke-DlpCheckOnText -Text (@($added) -join "`n")
+        Invoke-GitBlobDlp -Repo $repo -Blobs $history.blobs
         $gitHistory = 'checked'
     }
 
-    $checks = [ordered]@{}
     if ($CheckDependencies) {
         $stage = 'dependencies'
         $checks.dependencies = Invoke-DependencyScan -Artifact $artifact -SourceRoot $GitRoot
     }
+    if ($CheckGitleaks) {
+        $stage = 'gitleaks'
+        $checks.gitleaks = Invoke-GitleaksScan -Artifact $artifact -SourceRoot $GitRoot
+    }
     if ($CheckTestDiff) {
         $stage = 'test-diff'
-        $testRoot = if ($GitRoot) { (Get-Item -LiteralPath $GitRoot -Force).FullName } else { (Get-Location).ProviderPath }
-        $code = Invoke-NativeQuiet -FilePath 'node' -ArgumentList @((Join-Path $PSScriptRoot 'check-test-diff.mjs'), $testRoot)
+        $testDiffArgs = @((Join-Path $PSScriptRoot 'check-test-diff.mjs'), $testRoot)
+        if ($TestDiffBase) { $testDiffArgs += @('--base', $TestDiffBase) }
+        $code = Invoke-NativeQuiet -FilePath 'node' -ArgumentList $testDiffArgs
         if ($code -eq 1) { throw 'test-disabled' }
         if ($code -eq 2) { throw 'assertion-removed-or-changed' }
         if ($code -ne 0) { throw 'test-diff-unavailable' }
@@ -595,10 +982,17 @@ try {
         'project-scan-exceptions', 'git-files-unavailable', 'git-history-unavailable',
         'git-personal-email', 'artifact-changed', 'unscannable-archive', 'unscanned-text-file', 'sast-homoglyph', 'hardcoded-credential',
         'dependency-source-required', 'dependency-findings', 'dependency-scanner-error',
-        'test-disabled', 'assertion-removed-or-changed', 'test-diff-unavailable'
+        'gitleaks-source-required', 'gitleaks-findings', 'gitleaks-scanner-error',
+        'test-disabled', 'assertion-removed-or-changed', 'test-diff-unavailable',
+        'invalid-private-terms', 'dlp-private-term', 'invalid-test-diff-base', 'git-assistant-attribution',
+        'invalid-history-allowlist', 'unscannable-content', 'scanner-canary-failed', 'scanner-version-unavailable'
     )
     $msg = [string]$_.Exception.Message
     $reason = if ($knownReasons -contains $msg) { $msg } else { 'check-unavailable-or-invalid-input' }
-    [pscustomobject]@{ status = 'blocked'; stage = $stage; reason = $reason } | ConvertTo-Json -Compress
+    $blocked = [ordered]@{ status = 'blocked'; stage = $stage; reason = $reason }
+    if ($checks -and $checks.gitleaksVersion) { $blocked.gitleaksVersion = $checks.gitleaksVersion }
+    [pscustomobject]$blocked | ConvertTo-Json -Compress
     exit 1
+} finally {
+    $env:GIT_NO_LAZY_FETCH = $savedLazyFetch
 }

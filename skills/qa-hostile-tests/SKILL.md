@@ -61,8 +61,8 @@ Charge et applique les familles pertinentes dans [matrice-tests-hostiles.md](./r
 Termine toujours par ce bilan structuré, directement exploitable même par un non-développeur :
 1. **Ce que j'ai compris de la logique de ton projet** *(3 à 5 phrases simples sur ce que l'outil garantit et ses règles clés, pour valider l'alignement)*.
 2. **Ce qui passe** *(commandes exactes jouées, compteurs `X/X`, statut `check-release.ps1 -Fast` si exécuté, et ce que ces tests prouvent réellement)*.
-3. **Les failles ou incohérences logiques provoquées** *(gravité, scénario concret qui casse, comportement observé vs attendu, fichier:ligne fautif)*.
-4. **Propositions de correctifs** *(pour chaque faille trouvée : cause racine précise et correctif recommandé concret, prêt à transmettre à l'agent Dev pour son jalon TDD `Red -> Green` — ou confirmation qu'aucun correctif n'est requis si 100 % sain)*.
+3. **Les failles ou incohérences logiques provoquées (tri en 2 temps)** *(prouver d'abord le scénario qui casse, puis noter la gravité, comportement observé vs attendu, fichier:ligne fautif ; consigner un motif écrit pour tout constat écarté)*.
+4. **Propositions de correctifs & travaux reportés** *(pour chaque faille trouvée : cause racine précise et correctif recommandé concret, prêt à transmettre à l'agent Dev pour son jalon TDD `Red -> Green` — ou confirmation qu'aucun correctif n'est requis si 100 % sain — plus les pistes reportées hors périmètre)*.
 
 ---
 

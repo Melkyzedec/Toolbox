@@ -8,6 +8,9 @@ Active uniquement les familles correspondant réellement aux surfaces présentes
 - Lancer le **vrai point d'entrée** en sous-processus (`node cli.mjs`, `python`, script `.ps1`, serveur local éphémère sur `127.0.0.1:0`), jamais uniquement une fonction interne en mémoire.
 - Tester le cycle complet : **création → persistance → fermeture complète → réouverture/relecture depuis le disque ou la base**.
 - Vérifier le contrat CLI exact : arguments invalides, `--stdin`, codes de sortie (`!== 0` sur erreur), et format strict `stdout`/`stderr` (pas de warning parasite cassant un parseur JSON).
+- **Frontière d'abord :** bannir les tests unitaires couplés à l'implémentation interne ; privilégier les tests boîte noire headless à la frontière programmatique (CLI `--json`, HTTP loopback `127.0.0.1:0`, pipeline de fichiers), complétés par des tests hostiles ciblés sur les invariants critiques (sécurité, RGPD, concurrence, parseurs).
+- **Micro-jumeau loopback (`0 USD`, stdlib) :** pour 1 à 2 dépendances externes critiques, utiliser un serveur loopback minimal avec `baseUrl` injectable, simulant aussi les pannes réelles (`429`, `500`, timeout, JSON tronqué, encodage sale) et des canaris `CANARY_TEST_`.
+- **Artefact de preuve rejouable :** terminer chaque E2E par un court JSON déterministe indiquant les scénarios, leur statut, l'empreinte ou le compteur de sortie, la durée et `usdUsed: 0`.
 
 ## 2. Cohérence Logique & Machine à États (Universel)
 Même sans aucun calcul financier, tout logiciel a une logique à attaquer :

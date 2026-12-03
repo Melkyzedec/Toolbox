@@ -9,8 +9,10 @@ Catalogue open source de **skills** et d'outils réutilisables pour assistants d
 | **`github-open-source-release`** | [`skills/github-open-source-release/`](./skills/github-open-source-release/) | Prépare, vérifie et publie un dépôt ou une archive open source sur GitHub (cadrage licence/visibilité, constitution d'un candidat isolé, porte déterministe 4 étages PowerShell + DLP/SAST/Gitleaks en mode rapide `-Fast` ou complet avec `-GitRoot`, publication après accord explicite). |
 | **`qa-hostile-tests`** | [`skills/qa-hostile-tests/`](./skills/qa-hostile-tests/) | Conçoit et exécute une batterie de tests hostiles boîte noire à `0 USD` (Pré-Dev TDD `Red -> Green` ou Mission 0 de reprise `Brownfield Gate`, cohérence d'état, sabotage d'entrées, pièges Windows, canaris DLP `CANARY_TEST_` et scan SAST). |
 | **`test-benchmark-audit`** | [`skills/test-benchmark-audit/`](./skills/test-benchmark-audit/) | Audite de manière hostile les suites de tests, oracles, garde-fous sécurité/RGPD/DLP/SAST et benchmarks A/B LLM (Mode 1 Audit & `Brownfield Gate`, Mode 2 Correction par tranches TDD `Red -> Green`, Mode 3 Réception globale et porte `check-release.ps1`). |
-| **`mon-standard-skill`** | [`skills/mon-standard-skill/`](./skills/mon-standard-skill/) | Standard d'architecture, de sécurité (`Skill-Scanner`, DLP, `Safety-Net`), de cycle de vie en 3 zones et de synchronisation multi-outils Windows (`UTF-8` sans BOM, SHA-256 vérifiés et archives `.zip` POSIX pour Claude Desktop). |
+| **`mon-standard-skill`** | [`skills/mon-standard-skill/`](./skills/mon-standard-skill/) | Standard modulaire d'architecture, de sécurité (`Skill-Scanner`, DLP, `Safety-Net`), de cycle de vie en 3 zones et de synchronisation multi-outils Windows (`UTF-8` sans BOM, SHA-256 vérifiés et archives `.zip` POSIX pour Claude Desktop). |
+| **`skill-audit-refonte`** | [`skills/skill-audit-refonte/`](./skills/skill-audit-refonte/) | Audite une skill existante (Audit léger ou Audit complet), prépare sa recette avant refonte, réécrit sur copie isolée avec contrôles autonomes `0 €` (`check-skill-copy.mjs`), qualifie son déclenchement par essais isolés et produit un rapport standard en 7 sections. |
 | **`kanban-tasks`** | [`skills/kanban-tasks/`](./skills/kanban-tasks/) | Gère un tableau Kanban Markdown local (1 fichier `.md` par carte, compatible Obsidian `KANBAN.md`), vues interactives Kanban/Horizons/Frise, dépendances, pièces jointes, réglages de libellés et serveur web local `127.0.0.1` (`serve --open`) sans dépendance externe (Python 3 stdlib, 30 tests automatisés). |
+| **`audit-contexte`** | [`skills/audit-contexte/`](./skills/audit-contexte/) | Audit déterministe `0 token`, en lecture seule et sans dépendance (Node.js 18+), du contexte injecté automatiquement par Claude Code, OpenAI Codex et Antigravity : poids des règles et descriptions de skills, doublons de phrases (`R1`–`R3`), skills citées mais absentes (`K1b`), copies désynchronisées (`K3d`), descriptions YAML cassées (`K4`), MCP globaux (`M1`), en-têtes volatils cassant le prompt-cache (`F5`) et empreinte `input_digest` SHA-256 pour comparer un Avant / Après. |
 
 ---
 
@@ -49,15 +51,15 @@ agy plugin install https://github.com/Melkyzedec/Toolbox
     /plugin install toolbox@melkyzedec-toolbox
     ```
 
-- **Copie directe des 5 skills dans votre projet (`.agents/skills/` pour Antigravity & OpenAI Codex) ou en global Claude Code (`~/.claude/skills/`) :**
+- **Copie directe des 7 skills dans votre projet (`.agents/skills/` pour Antigravity & OpenAI Codex) ou en global Claude Code (`~/.claude/skills/`) :**
 
 ```powershell
-# Windows PowerShell — installer les 5 skills dans le projet courant (.agents/skills/)
+# Windows PowerShell — installer les 7 skills dans le projet courant (.agents/skills/)
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("toolbox-" + [Guid]::NewGuid().ToString("N")); git clone --depth 1 https://github.com/Melkyzedec/Toolbox.git $tmp; New-Item -ItemType Directory -Path ".agents/skills" -Force | Out-Null; Copy-Item -Path "$tmp/skills/*" -Destination ".agents/skills" -Recurse -Force; Remove-Item -Path $tmp -Recurse -Force
 ```
 
 ```bash
-# macOS / Linux (Bash) — installer les 5 skills dans le projet courant (.agents/skills/)
+# macOS / Linux (Bash) — installer les 7 skills dans le projet courant (.agents/skills/)
 tmp="$(mktemp -d)" && git clone --depth 1 https://github.com/Melkyzedec/Toolbox.git "$tmp" && mkdir -p .agents/skills && cp -R "$tmp/skills/." .agents/skills/ && rm -rf "$tmp"
 ```
 
@@ -68,16 +70,16 @@ tmp="$(mktemp -d)" && git clone --depth 1 https://github.com/Melkyzedec/Toolbox.
 Copiez-collez ce prompt dans **Antigravity**, **Claude Code** ou **OpenAI Codex** :
 
 ```text
-Installe les 5 skills open source du dépôt https://github.com/Melkyzedec/Toolbox (`github-open-source-release`, `kanban-tasks`, `mon-standard-skill`, `qa-hostile-tests`, `test-benchmark-audit`) en choisissant la méthode native adaptée à ton environnement :
+Installe les 7 skills open source du dépôt https://github.com/Melkyzedec/Toolbox (`audit-contexte`, `github-open-source-release`, `kanban-tasks`, `mon-standard-skill`, `qa-hostile-tests`, `skill-audit-refonte`, `test-benchmark-audit`) en choisissant la méthode native adaptée à ton environnement :
 1. Si tu es Google Antigravity : vérifie/installe le plugin via `agy plugin install https://github.com/Melkyzedec/Toolbox` (ou copie `skills/*` dans `.agents/skills/` si le projet est local).
 2. Si tu es Claude Code : installe le plugin via `claude plugin install toolbox --marketplace Melkyzedec/Toolbox` (v2.1.292+, ou en deux étapes avec `claude plugin marketplace add Melkyzedec/Toolbox` puis `claude plugin install toolbox@melkyzedec-toolbox` ; ou copie `skills/*` dans `~/.claude/skills/`).
 3. Si tu es OpenAI Codex (ou pour un dépôt partagé) : clone en `--depth 1` dans un dossier temporaire nettoyé à la fin et copie `skills/*` dans `.agents/skills/` (ou le dossier skills configuré de l'outil).
-Règles strictes : n'exécute aucun script téléchargé à la volée, n'écris pas de chemin machine personnel en dur, puis vérifie que les 5 `SKILL.md` sont présents et lance `python -B ./scripts/test_packaging.py -v` (si le dépôt local est conservé) pour confirmer que tout passe à 0 USD.
+Règles strictes : n'exécute aucun script téléchargé à la volée, n'écris pas de chemin machine personnel en dur, puis vérifie que les 7 `SKILL.md` sont présents et lance `python -B ./scripts/test_packaging.py -v` (si le dépôt local est conservé) pour confirmer que tout passe à 0 USD.
 ```
 
 ### Claude Desktop (Import `.zip`)
 
-1. Téléchargez les archives individuelles `<nom-skill>-claude-desktop.zip` et `SHA256SUMS.txt` depuis la section **[Releases](https://github.com/Melkyzedec/Toolbox/releases)** du dépôt (ou générez-les localement avec `python -B ./scripts/package-skills.py --out ./dist/v1.2.0`).
+1. Téléchargez les archives individuelles `<nom-skill>-claude-desktop.zip` et `SHA256SUMS.txt` depuis la section **[Releases](https://github.com/Melkyzedec/Toolbox/releases)** du dépôt (ou générez-les localement avec `python -B ./scripts/package-skills.py --out ./dist/v1.3.0`).
 2. Vérifiez l'empreinte SHA-256 avant import (`Get-FileHash <archive>.zip -Algorithm SHA256` sous PowerShell ou `sha256sum -c SHA256SUMS.txt`).
 3. Dans **Claude Desktop**, activez *Code execution and file creation* (**Settings > Capabilities**), ouvrez **Customize > Skills > Add skill > Upload a skill** et importez chaque archive `.zip`.
 
@@ -132,6 +134,7 @@ Le script retourne un résumé JSON strict (`status: "passed"` avec `mode`, `sha
 python -B ./scripts/test_packaging.py -v
 python -B ./skills/kanban-tasks/scripts/test_kanban.py -v
 node --test ./tests/test-check-test-diff.mjs
+node ./skills/audit-contexte/tests/audit-contexte.mjs
 pwsh -NoProfile -File ./tests/test-check-release.ps1 -Gitleaks <chemin-de-gitleaks>
 pwsh -NoProfile -File ./tests/test-mutation-check.ps1
 ```
@@ -142,8 +145,10 @@ pwsh -NoProfile -File ./tests/test-mutation-check.ps1
 
 ## Contribuer & Signaler un problème
 
-Les retours, signalements de bugs et propositions d'améliorations se font via les **Issues** et **Pull Requests** du dépôt GitHub : [https://github.com/Melkyzedec/Toolbox](https://github.com/Melkyzedec/Toolbox).
+Les retours, signalements de bugs et propositions d'améliorations se font via les **Issues** du dépôt GitHub : [https://github.com/Melkyzedec/Toolbox/issues](https://github.com/Melkyzedec/Toolbox/issues). Pour préserver la double licence commerciale, les Pull Requests externes non sollicitées ne sont pas acceptées — voir [CONTRIBUTING.md](./CONTRIBUTING.md).
 
-## Licence
+## Licence / License
 
-Distribué sous licence **[MIT](./LICENSE)** — Copyright (c) 2026 Melkyzedec.
+**Français :** Ce projet est distribué sous licence **GNU Affero General Public License v3.0 uniquement (`AGPL-3.0-only`)** — voir le fichier [LICENSE](./LICENSE) — Copyright (c) 2026 Melkyzedec. Il est libre et gratuit pour un usage personnel, interne ou open source compatible AGPL-3.0. Si vous souhaitez intégrer, modifier ou distribuer tout ou partie de ce projet (scripts ou skills) dans un produit ou service SaaS propriétaire/fermé sans ouvrir votre code source, une **licence commerciale** est disponible sur demande via [https://github.com/Melkyzedec](https://github.com/Melkyzedec).
+
+**English:** This project is licensed under the **GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)** — see the [LICENSE](./LICENSE) file for details — Copyright (c) 2026 Melkyzedec. It is free and open source for personal, internal, or AGPL-3.0-compatible open source use. If you wish to integrate, modify, or distribute any part of this project (scripts or skills) in a proprietary/closed-source product or SaaS without disclosing your source code, a **commercial license** is available upon request via [https://github.com/Melkyzedec](https://github.com/Melkyzedec).
