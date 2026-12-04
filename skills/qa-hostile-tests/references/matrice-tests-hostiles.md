@@ -30,6 +30,9 @@ Même sans aucun calcul financier, tout logiciel a une logique à attaquer :
 - Chemins mixtes `/` vs `\`, casse Windows (`C:\` vs `c:\`), préfixes `\\?\`, noms courts `8.3` si présents, et fins de ligne CRLF (`\r\n`) vs LF (`\n`).
 - **Isolation Git / Temp :** si un test vérifie le comportement « hors dépôt Git » sous `%TEMP%`, utiliser `GIT_CEILING_DIRECTORIES` pour éviter de remonter vers un éventuel `.git` ancêtre dans `%USERPROFILE%`.
 - Noms réservés Windows (`CON`, `NUL`, `PRN`, `AUX`, `COM1`, `LPT1`) si le programme crée des dossiers/fichiers depuis des saisies utilisateur.
+- **Fichier en lecture seule :** l'outil refuse ou signale l'écriture sans planter, avec un code de sortie non nul explicite, un message simple sans chemin brut ni trace, et aucun octet modifié (empreinte avant/après). Windows : attribut lecture seule ; Linux : `chmod 444`.
+- **Stdin fermé, sans terminal :** lance l'outil sans TTY, entrée standard fermée ou vide. Il ne doit ni attendre une saisie, ni se bloquer, ni afficher d'invite : il lit ses arguments ou échoue vite avec un code non nul et un message clair (timeout du test obligatoire).
+- **Kit de 7 fichiers hostiles** à citer dans le brief de toute mission de code : fichier vide, BOM UTF-8, fins de ligne CRLF, chemin avec espaces et accents, fichier corrompu ou tronqué, fichier en lecture seule, stdin fermé.
 
 ### Checklist Windows (6 points, issus de bugs réels)
 1. **Fixtures binaires/LF :** écris-les avec `write_bytes` (jamais `write_text`, qui convertit `\n` en `\r\n` sous Windows).

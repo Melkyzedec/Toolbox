@@ -15,6 +15,9 @@ Pour chaque bloc de tests critiques (métier, sécurité, concurrence, parsing, 
   - `assert.throws(fn)` ou `try/catch` sans vérifier `error.code` ni le motif exact (le test passe même si une `TypeError` ou un bug syntaxique a planté avant le garde-fou !).
   - Regex trop larges (`assert.match(out, /ok|pass/i)`), tolérances numériques floues sur des montants comptables/centimes, ou comparaison de longueur/clé sans vérifier les valeurs.
   - **Sauts silencieux (`silent skip`) :** branches `if (fs.existsSync(...)) { ... }` ou `if (items.length > 0)` qui ne font aucune assertion quand l'entrée manque.
+- **`xfail` Python :** `@pytest.mark.xfail`, `pytest.xfail(`, `xfail_strict=false` cachent un bug attendu ; à traiter comme un `skip` (`-CheckTestDiff` ne les repère pas).
+- **Snapshots régénérés :** `-u`, `--update-snapshots`, `--snapshot-update`, fichiers `__snapshots__` ou `.snap` modifiés dans le même lot que le code : le test n'est plus un oracle.
+- **Timeouts et retries gonflés :** `retries`, `retryTimes`, `--reruns`, `flaky`, `continue-on-error`, timeout relevé sans raison écrite ; un test vert au deuxième essai n'est pas vert.
 - **Trous de numérotation / code mort :** repérer les tests sautés (`#13..#15`, `.skip`), helpers de test jamais appelés, et exports critiques du moteur absents de toute suite de test.
 
 ---

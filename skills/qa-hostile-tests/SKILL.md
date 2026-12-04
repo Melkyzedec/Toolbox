@@ -51,6 +51,7 @@ Charge et applique les familles pertinentes dans [matrice-tests-hostiles.md](./r
 ### Étape 3 — Écrire la suite dans un fichier propre et isolé
 - Crée la batterie dans un fichier clair adapté au projet (ex. `tests/qa-hostile.test.mjs`, `tests/test_qa_hostile.py` ou `tests/qa-hostile.ps1`) sans casser ni modifier les éventuels tests existants.
 - Chaque scénario doit être autonome (dossier temporaire dédié, variables d'env restaurées dans `finally`, données 100 % fictives marquées `CANARY_TEST_` ou `@example.test`).
+- Chaque test hostile contrôle les **4 sorties** du vrai outil lancé en sous-processus : code de sortie exact (pas seulement non nul), `stdout`, `stderr`, octets écrits sur disque (ou preuve qu'aucun octet n'a été écrit). Un test qui n'en contrôle qu'une est signalé comme faible.
 
 ### Étape 4 — Exécuter l'ensemble & passer la porte déterministe (`0 USD`)
 - Exécute la nouvelle batterie (plus les tests existants s'il y en a).
