@@ -5,7 +5,7 @@ description: "Audit déterministe (0 token) du contexte injecté automatiquement
 
 # Audit mécanique du contexte CLI (`0 token`)
 
-Mesure localement, sans appel modèle et en lecture seule, tout ce que **Claude Code**, **Codex** et **Antigravity** injectent mécaniquement à chaque tour avant le premier message utilisateur.
+Inventorie en lecture seule les fichiers de contexte de **Claude Code**, **Codex** et **Antigravity** et estime leur poids sans appel modèle. La section *Limites connues* précise les conventions vérifiées et les éléments hors mesure.
 
 ## Quand utiliser cette skill
 
@@ -15,14 +15,24 @@ Mesure localement, sans appel modèle et en lecture seule, tout ce que **Claude 
 
 ## Procédure d’exécution
 
-1. **Lancer le script en lecture seule** (depuis la racine du projet à auditer, ou en passant `--workspace`) :
-   ```bash
-   node scripts/audit-contexte.mjs
+1. **Lancer le script installé.** Ouvrez un terminal à la racine du projet à auditer. Si la skill est installée dans le dossier `.agents/skills/` de ce projet, lancez la commande suivante.
+
+   ```sh
+   node "./.agents/skills/audit-contexte/scripts/audit-contexte.mjs" --workspace "."
    ```
+
+   Pour une installation globale ou par plugin, remplacez `<dossier-de-la-skill>` par le chemin absolu du dossier qui contient **ce** `SKILL.md`. Gardez les guillemets si le chemin contient des espaces. Le point après `--workspace` désigne le projet ouvert dans le terminal.
+
+   ```sh
+   node "<dossier-de-la-skill>/scripts/audit-contexte.mjs" --workspace "."
+   ```
+
    Options utiles :
+   - `--help` : affiche les options et leurs valeurs par défaut.
    - `--workspace <chemin>` : dossier projet cible (par défaut : répertoire courant).
    - `--home <chemin>` : répertoire utilisateur cible (par défaut : `os.homedir()`).
    - `--format json` : sortie JSON structurée (avec `checksEvaluated` et `inputDigest`).
+   - `--profile personnel` : active les filtres M1 et K3c sur certains noms de serveurs MCP et de skills. Le profil par défaut, `standard`, conserve leur inventaire.
    - `--out <fichier>` : enregistre le rapport Markdown ou JSON sur disque.
 
 2. **Lire le rapport avec esprit critique :**

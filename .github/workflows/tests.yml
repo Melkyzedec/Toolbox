@@ -18,7 +18,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate skills, encoding, SAST hygiene, and PowerShell syntax
+      - name: Validate encoding, SAST hygiene, and PowerShell syntax
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -38,25 +38,6 @@ jobs:
             }
           }
 
-          $skillDirs = Get-ChildItem -Path './skills' -Directory
-          if ($skillDirs.Count -lt 5) { throw 'Expected at least 5 skills.' }
-          foreach ($dir in $skillDirs) {
-            $mdPath = Join-Path $dir.FullName 'SKILL.md'
-            if (!(Test-Path -LiteralPath $mdPath -PathType Leaf)) {
-              throw "Missing SKILL.md in $($dir.Name)"
-            }
-            $md = Get-Content -LiteralPath $mdPath -Raw -Encoding UTF8
-            $fmMatch = [regex]::Match($md, "(?ms)\A---\r?\n(.*?)\r?\n---(?:\r?\n|\z)")
-            if (!$fmMatch.Success) {
-              throw "Missing or unclosed leading frontmatter in $($dir.Name)/SKILL.md"
-            }
-            $fmBlock = $fmMatch.Groups[1].Value
-            $escapedName = [regex]::Escape($dir.Name)
-            if ($fmBlock -notmatch "(?m)^name:\s*['""]?$escapedName['""]?\s*$" -or $fmBlock -notmatch "(?m)^description:\s*\S") {
-              throw "Invalid frontmatter in $($dir.Name)/SKILL.md"
-            }
-          }
-
           $tokens = $null
           $errors = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile(
@@ -67,19 +48,45 @@ jobs:
           if ($errors.Count -gt 0) {
             throw "PowerShell syntax error in check-release.ps1: $($errors[0].Message)"
           }
-          Write-Output "PASS: $($tracked.Count) files checked, $($skillDirs.Count) skills validated, 0 syntax errors."
+          Write-Output "PASS: $($tracked.Count) files checked, 0 syntax errors."
+
+      - name: Check each skill in the catalog
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $skills = @(Get-ChildItem -LiteralPath ./skills -Directory -Force | Sort-Object Name)
+          if (!$skills.Count) { throw 'Empty skill catalog.' }
+          foreach ($skill in $skills) {
+            Write-Output "Checking $($skill.Name)"
+            node ./skills/skill-audit-refonte/scripts/check-skill-copy.mjs $skill.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Run release tests with preinstalled Gitleaks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scanner = $env:GITLEAKS_PATH
+          if (!$scanner) {
+            $scanner = (Get-Command gitleaks -CommandType Application -ErrorAction SilentlyContinue).Source
+          }
+          if (!$scanner -or !(Test-Path -LiteralPath $scanner -PathType Leaf)) {
+            throw 'Gitleaks is required. Preinstall it on the runner and set GITLEAKS_PATH or PATH.'
+          }
+          & ./tests/test-check-release.ps1 -Gitleaks $scanner
+          exit $LASTEXITCODE
 
       - name: Run mutation-check tests (Windows PowerShell, 0 USD)
-        shell: powershell
+        shell: pwsh
         run: powershell -NoProfile -File ./tests/test-mutation-check.ps1
 
       - name: Run kanban-tasks unit tests (Python stdlib, 0 USD)
         shell: pwsh
         run: python -B ./skills/kanban-tasks/scripts/test_kanban.py -v
 
-      - name: Run check-test-diff anti-sabotage tests (Node stdlib, 0 USD)
+      - name: Run skill-copy, TOML and check-test-diff tests (Node stdlib, 0 USD)
         shell: pwsh
-        run: node --test ./tests/test-check-test-diff.mjs
+        run: node --test ./tests/test-check-skill-copy.mjs ./tests/test-check-test-diff.mjs ./tests/test-check-test-diff-unit.mjs ./tests/test-fuzz-check-test-diff.mjs ./tests/test-toml-lite.mjs ./tests/test-readme-skill-audit-refonte.mjs
 
       - name: Run audit-contexte tests (Node stdlib, 0 USD)
         shell: pwsh
@@ -88,3 +95,11 @@ jobs:
       - name: Run packaging and manifest validation tests (Python stdlib, 0 USD)
         shell: pwsh
         run: python -B ./scripts/test_packaging.py -v
+
+      - name: Run workflow and packaging fuzz tests (Python stdlib, 0 USD)
+        shell: pwsh
+        run: python -B -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: Run skill-audit-refonte self-check
+        shell: pwsh
+        run: node ./skills/skill-audit-refonte/scripts/self-check.mjs

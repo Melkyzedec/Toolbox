@@ -1,35 +1,14 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-
-const args = process.argv.slice(2);
-const jsonMode = args.includes("--json");
-const targetArg = args.find((a) => !a.startsWith("--"));
-
-if (!targetArg) {
-  console.error("Usage : node scripts/check-skill-copy.mjs <dossier-skill> [--json]");
-  process.exit(2);
-}
-
-const skillRoot = path.resolve(targetArg);
-if (!fs.existsSync(skillRoot) || !fs.statSync(skillRoot).isDirectory()) {
-  console.error(`Dossier introuvable : ${skillRoot}`);
-  process.exit(2);
-}
-
-function isSymlinkOrJunction(fullPath) {
-  try {
-    return fs.lstatSync(fullPath).isSymbolicLink();
-  } catch {
-    return false;
-  }
-}
+import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
 
 function listFilesRecursive(dir, baseDir = dir) {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (entry.isSymbolicLink() || isSymlinkOrJunction(full)) {
+    if (entry.isSymbolicLink() || fs.lstatSync(full).isSymbolicLink()) {
       throw new Error(`Lien symbolique ou jonction interdit dans la skill : ${path.relative(baseDir, full).replace(/\\/g, "/")}`);
     }
     if (entry.isDirectory()) {
@@ -44,10 +23,25 @@ function listFilesRecursive(dir, baseDir = dir) {
   return out.sort((a, b) => a.relPosix.localeCompare(b.relPosix));
 }
 
-function sha256File(filePath) {
-  const hash = crypto.createHash("sha256");
-  hash.update(fs.readFileSync(filePath));
-  return hash.digest("hex");
+function readCopy(skillRoot) {
+  const files = listFilesRecursive(skillRoot);
+  if (!files.length) throw new Error("Aucun fichier à vérifier.");
+  const hashes = Object.create(null);
+  const mdFiles = [];
+  const checkedTextFiles = [];
+  for (const entry of files) {
+    let bytes;
+    try { bytes = fs.readFileSync(entry.fullPath); }
+    catch { throw new Error(`Fichier illisible : ${entry.relPosix}`); }
+    hashes[entry.relPosix] = crypto.createHash("sha256").update(bytes).digest("hex");
+    const file = { ...entry, bytes };
+    const markdown = /\.md$/i.test(entry.relPosix);
+    if (markdown) mdFiles.push(file);
+    if (markdown || /\.(?:[cm]?[jt]sx?|pyw?|ps[dm]?1|sh|bash|zsh|fish|bat|cmd|vbs|wsf|rb|pl)$/i.test(entry.relPosix) ||
+        bytes.subarray(0, 2).toString() === "#!") checkedTextFiles.push(file);
+  }
+  if (!mdFiles.length) throw new Error("Aucun fichier Markdown à vérifier.");
+  return { hashes, mdFiles, checkedTextFiles };
 }
 
 function extractFrontmatter(content) {
@@ -71,151 +65,219 @@ function extractFrontmatter(content) {
   };
 }
 
-const checks = [];
-const warnings = [];
+// Les chevrons isolés sont du texte. Une balise a un nom et, éventuellement, des attributs.
+const htmlTag = /<\/[a-z][a-z0-9-]*\s*>|<[a-z][a-z0-9-]*(?:\s+[a-z_:][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/i;
 
-function runCheck(name, fn) {
+function* proseParagraphs(text) {
+  let fence = "";
+  let lines = [];
+  let quoteDepth = 0;
+  let listIndent = 0;
+  for (let line of text.split(/\r?\n/)) {
+    const quote = /^(?: {0,3}>[ \t]?)+/.exec(line)?.[0] ?? "";
+    const depth = quote.split(">").length - 1;
+    if (depth !== quoteDepth) {
+      if (lines.length) yield lines.join("\n");
+      lines = [];
+      fence = "";
+      listIndent = 0;
+      quoteDepth = depth;
+    }
+    line = line.slice(quote.length);
+    // Dans une liste, l'indentation du texte se mesure après la puce.
+    if (listIndent && line.trim()) {
+      if (line.startsWith(" ".repeat(listIndent))) line = line.slice(listIndent);
+      else { listIndent = 0; fence = ""; }
+    }
+    const item = !fence && /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}(?! )/.exec(line);
+    if (item) {
+      if (lines.length) yield lines.join("\n");
+      lines = [];
+      listIndent += item[0].length;
+      line = line.slice(item[0].length);
+    }
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
+      continue;
+    }
+    if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) fence = marker[1];
+    if (fence || !line.trim()) {
+      if (lines.length) yield lines.join("\n");
+      lines = [];
+    } else if (lines.length || !/^(?: {4}| {0,3}\t)/.test(line)) {
+      lines.push(line);
+    }
+  }
+  if (lines.length) yield lines.join("\n");
+}
+
+function* markdownLinkTargets(text) {
+  // Un span de code se ferme avec une suite de même longueur, même sur la ligne suivante.
+  const codeSpan = /(?<![\\`])(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g;
+  const link = /(?<!\\)\[[^\]\n]*\]\(\s*(?:<([^<>\n]*)>|((?:\([^()\n]*\)|[^()\n])+?))(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?\s*\)/g;
+  for (const paragraph of proseParagraphs(text)) {
+    for (const match of paragraph.replace(codeSpan, " ").matchAll(link)) {
+      yield (match[1] ?? match[2]).trim();
+    }
+  }
+}
+
+// Les segments personnels identifient le chemin indépendamment du lecteur ou du nom du projet.
+const driveHome = /\b[a-z]:[\\/]+users[\\/]+[\p{L}\p{N}_.-]+/iu;
+const drivePersonal = /\b[a-z]:[\\/]+(?:[^\\/\r\n"'`<>|:*?]+[\\/]+)*(?:documents|mes documents|desktop|bureau|downloads|téléchargements|onedrive[^\\/\r\n"'`]*|dropbox|google drive|clients?|factures|paie)[\\/]+/i;
+const unixHome = /(?:^|[\s"'(`=:])\/(?:home|Users)\/[\p{L}\p{N}_.-]+/mu;
+const namedShare = /(?:^|[\s"'(`=])\\{2}(?:\\{2})?[a-z\d][\w.-]*\\+[\w$.-]+/im;
+
+const assistantName = /(?:claude|anthropic|gemini|antigravity|codex|open ?ai|chat ?gpt|gpt-?\d[\w.-]*|(?:github )?copilot|cursor(?:[ -](?:ai|agent))?|windsurf|devin|aider|bard|mistral|llama|deepseek|grok|perplexity|ai|ia|llm|coding assistant|language model|modèle de langage|intelligence artificielle|artificial intelligence)\b/i;
+const creditVerb = /(?:co[- ]?)?(?:developed|coded|authored|written|created|built|generated|made|powered|assisted|helped|implemented|designed|drafted|produced|programmed|développé|codé|écrit|aidé|rédigé|généré|fait|réalisé|créé|conçu|produit|assisté|propulsé)(?:e?s?)?/i;
+const creditPhrase = /with (?:the )?(?:help|assistance|support) (?:of|from)|avec l['’]aide d[e'’]|grâce à|thanks to/i;
+const creditedName = new RegExp(
+  "(?:^|[^\\p{L}\\p{N}_])(?:" + creditVerb.source + "[ \\t-]+(?:by|with|using|par|avec)|" + creditPhrase.source + ")" +
+  "[ \\t]*:?[ \\t]*(?:[^\\s,;.]+[ \\t]+(?:and|et|&)[ \\t]+)?[('\"*`_«\\[]*" +
+  "(?:(?:the|le|la|un|une|an?|our|notre)[ \\t]+|l['’])?(?:assistant[ \\t]+)?" + assistantName.source, "ium");
+const sessionTrailer = /(?:^|[\s#;/])(?:claude|codex|gemini|openai|copilot|anthropic|chatgpt|antigravity)-(?:session|run)[ \t]*:/im;
+const creditTrailer = /(?:^|[\s#;/])(?:co-authored-by|co-developed-by|assisted-by|generated-by|generated-with|made-with|written-by|authored-by|developed-by|helped-by|ai-assisted-by|suggested-by|reviewed-by|signed-off-by)[ \t]*:([^\r\n]*)/gim;
+const trailerName = new RegExp("\\b" + assistantName.source, "i");
+
+export function checkSkillCopy(targetArg, { profile = "standard" } = {}) {
+  if (!["standard", "mon-standard"].includes(profile)) throw new Error("Profil inconnu pour --profile.");
+  const skillRoot = path.resolve(targetArg);
+  const rootInfo = fs.lstatSync(skillRoot, { throwIfNoEntry: false });
+  if (rootInfo?.isSymbolicLink()) {
+    throw new Error(`Lien symbolique ou jonction interdit comme dossier racine : ${skillRoot}`);
+  }
+  if (!rootInfo?.isDirectory()) {
+    throw new Error(`Dossier introuvable : ${skillRoot}`);
+  }
+
+  const checks = [];
+  const warnings = [];
+
+  function runCheck(name, fn) {
+    if (!copy) return;
+    try {
+      const warning = fn();
+      if (warning) {
+        warnings.push(warning);
+        checks.push({ name, ok: true, warning });
+      } else {
+        checks.push({ name, ok: true });
+      }
+    } catch (err) {
+      checks.push({ name, ok: false, error: err.message });
+    }
+  }
+
+  let copy;
   try {
-    fn();
-    checks.push({ name, ok: true });
+    copy = readCopy(skillRoot);
   } catch (err) {
-    checks.push({ name, ok: false, error: err.message });
+    checks.push({ name: "0. Inventaire complet et lisible", ok: false, error: err.message });
   }
-}
+  const mdFiles = copy?.mdFiles ?? [];
+  function markdownAt(relativePath) {
+    const full = path.join(skillRoot, relativePath);
+    return mdFiles.find(entry => path.relative(full, entry.fullPath) === "")?.bytes;
+  }
+  const skillBytes = markdownAt("SKILL.md");
+  const skillText = skillBytes?.toString("utf8") ?? "";
 
-if (isSymlinkOrJunction(skillRoot)) {
-  console.error(`Lien symbolique ou jonction interdit comme dossier racine : ${skillRoot}`);
-  process.exit(2);
-}
-
-let allFiles = [];
-let scanError = null;
-try {
-  allFiles = listFilesRecursive(skillRoot);
-} catch (err) {
-  scanError = err.message;
-}
-if (scanError) {
-  checks.push({ name: "0. Integrite arborescence (zero lien symbolique/jonction)", ok: false, error: scanError });
-}
-const mdFiles = allFiles.filter((f) => f.relPosix.toLowerCase().endsWith(".md"));
-const skillMdPath = path.join(skillRoot, "SKILL.md");
-
-runCheck("1. SKILL.md present, UTF-8 sans BOM et frontmatter valide", () => {
-  if (!fs.existsSync(skillMdPath)) {
-    throw new Error(`SKILL.md absent dans ${skillRoot}`);
-  }
-  const buf = fs.readFileSync(skillMdPath);
-  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
-    throw new Error("SKILL.md contient un BOM UTF-8");
-  }
-  const txt = buf.toString("utf-8");
-  const fm = extractFrontmatter(txt);
-  if (!fm) throw new Error("Frontmatter YAML absent ou mal ferme");
-  if (!/^[a-z0-9-]+$/.test(fm.name) || fm.name.length > 64) {
-    throw new Error(`name invalide : "${fm.name}"`);
-  }
-  const folderName = path.basename(skillRoot);
-  if (fm.name !== folderName) {
-    warnings.push(`name ("${fm.name}") differe du nom de dossier ("${folderName}")`);
-  }
-  if (!fm.description || fm.description.length > 1024 || /[<>]/.test(fm.description)) {
-    throw new Error("description absente, > 1024 car. ou contient < / >");
-  }
-  if (txt.length > 6500) {
-    warnings.push(`SKILL.md depasse le repere de 6 500 car. (${txt.length} car.)`);
-  }
-});
-
-runCheck("2. Liens Markdown internes valides", () => {
-  const linkRe = /\[[^\]]+\]\(([^)]+)\)/g;
-  for (const entry of mdFiles) {
-    const rel = entry.relPosix;
-    const filePath = entry.fullPath;
-    const dir = path.dirname(filePath);
-    const txt = fs.readFileSync(filePath, "utf-8");
-    for (const m of txt.matchAll(linkRe)) {
-      const target = m[1].split("#")[0].trim();
-      if (!target || /^(?:https?|mailto):/i.test(target)) continue;
-      const resolved = path.resolve(dir, target);
-      if (!resolved.startsWith(skillRoot + path.sep) && resolved !== skillRoot) {
-        throw new Error(`Lien hors du dossier skill dans ${rel} -> ${target}`);
-      }
-      if (!fs.existsSync(resolved)) {
-        throw new Error(`Lien casse dans ${rel} -> ${target}`);
-      }
+  runCheck("1. SKILL.md present, UTF-8 sans BOM et frontmatter valide", () => {
+    if (!skillBytes) {
+      throw new Error(`SKILL.md absent dans ${skillRoot}`);
     }
-  }
-});
-
-runCheck("3. Cartographie references/processus.md presente et liee", () => {
-  const procPath = path.join(skillRoot, "references", "processus.md");
-  if (!fs.existsSync(procPath)) {
-    throw new Error("references/processus.md absent");
-  }
-  if (isSymlinkOrJunction(path.join(skillRoot, "references")) || isSymlinkOrJunction(procPath)) {
-    throw new Error("Lien symbolique ou jonction interdit sur references/processus.md");
-  }
-  const procTxt = fs.readFileSync(procPath, "utf-8");
-  if (!/```mermaid\r?\n/.test(procTxt)) {
-    throw new Error("Bloc Mermaid absent dans references/processus.md");
-  }
-  if (fs.existsSync(skillMdPath) && !isSymlinkOrJunction(skillMdPath)) {
-    const skillTxt = fs.readFileSync(skillMdPath, "utf-8");
-    if (!skillTxt.includes("references/processus.md")) {
-      throw new Error("SKILL.md ne reference pas references/processus.md");
-    }
-  }
-});
-
-runCheck("4. Zero chemin prive, zero BOM et zero mention d'attribution assistant dans les .md", () => {
-  const privRe = /(?:[A-Z]:[\\/](?:Users|CURSOR)[\\/]|\/(?:Users|home)\/[A-Za-z0-9._-]+\/)/i;
-  const attrRe = new RegExp(
-    "(?:^|\\s)(?:Co-Authored[-]By:|Assisted[-]by:|Generated[ ](?:with|by)|Developed[ ]by|Coded[ ]by|Cod[eé][ ]par\\s+(?:Claude|Gemini|Codex))",
-    "i",
-  );
-  for (const entry of mdFiles) {
-    const rel = entry.relPosix;
-    const full = entry.fullPath;
-    const buf = fs.readFileSync(full);
+    const buf = skillBytes;
     if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
-      throw new Error(`BOM UTF-8 detecte dans ${rel}`);
+      throw new Error("SKILL.md contient un BOM UTF-8");
     }
-    const txt = buf.toString("utf-8");
-    if (privRe.test(txt)) {
-      throw new Error(`Chemin prive detecte dans ${rel}`);
+    const txt = skillText;
+    const fm = extractFrontmatter(txt);
+    if (!fm) throw new Error("Frontmatter YAML absent ou mal ferme");
+    if (!/^[a-z0-9-]+$/.test(fm.name) || fm.name.length > 64) {
+      throw new Error(`name invalide : "${fm.name}"`);
     }
-    if (attrRe.test(txt)) {
-      throw new Error(`Mention d'attribution assistant detectee dans ${rel}`);
+    const folderName = path.basename(skillRoot);
+    if (fm.name !== folderName) {
+      warnings.push(`name ("${fm.name}") differe du nom de dossier ("${folderName}")`);
     }
-  }
-});
+    if (!fm.description || fm.description.length > 1024 || htmlTag.test(fm.description)) {
+      throw new Error("description absente, > 1024 car. ou contient une balise HTML");
+    }
+    if (txt.length > 6500) {
+      warnings.push(`SKILL.md depasse le repere de 6 500 car. (${txt.length} car.)`);
+    }
+  });
 
-const hashes = Object.create(null);
-for (const entry of allFiles) {
-  hashes[entry.relPosix] = sha256File(entry.fullPath);
+  runCheck("2. Liens Markdown internes valides", () => {
+    for (const entry of mdFiles) {
+      const rel = entry.relPosix;
+      const filePath = entry.fullPath;
+      const dir = path.dirname(filePath);
+      const txt = entry.bytes.toString("utf8");
+      for (const destination of markdownLinkTargets(txt)) {
+        const target = destination.split("#")[0];
+        if (!target || /^(?:https?|mailto):/i.test(target)) continue;
+        const resolved = path.resolve(dir, target);
+        const relative = path.relative(skillRoot, resolved);
+        if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+          throw new Error(`Lien hors du dossier skill dans ${rel} -> ${target}`);
+        }
+        if (!fs.existsSync(resolved)) {
+          throw new Error(`Lien casse dans ${rel} -> ${target}`);
+        }
+      }
+    }
+  });
+
+  runCheck("3. Cartographie references/processus.md presente et liee", () => {
+    const procBytes = markdownAt("references/processus.md");
+    let issue;
+    if (!procBytes) {
+      issue = "references/processus.md absent";
+    } else if (!/```mermaid\r?\n/.test(procBytes.toString("utf8"))) {
+      issue = "Bloc Mermaid absent dans references/processus.md";
+    } else if (skillBytes && !skillText.includes("references/processus.md")) {
+      issue = "SKILL.md ne reference pas references/processus.md";
+    }
+    if (issue && profile === "mon-standard") throw new Error(issue);
+    return issue;
+  });
+
+  runCheck("4. Chemins privés, BOM et attribution dans le Markdown et les scripts", () => {
+    for (const entry of copy.checkedTextFiles) {
+      const rel = entry.relPosix;
+      const buf = entry.bytes;
+      if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+        throw new Error(`BOM UTF-8 detecte dans ${rel}`);
+      }
+      let encoding = "utf-8";
+      if (buf[0] === 0xff && buf[1] === 0xfe) encoding = "utf-16le";
+      if (buf[0] === 0xfe && buf[1] === 0xff) encoding = "utf-16be";
+      const txt = new TextDecoder(encoding).decode(buf);
+      if (driveHome.test(txt) || drivePersonal.test(txt) || unixHome.test(txt) || namedShare.test(txt)) {
+        throw new Error(`Chemin prive detecte dans ${rel}`);
+      }
+      if (creditedName.test(txt) || sessionTrailer.test(txt) ||
+          [...txt.matchAll(creditTrailer)].some(match => trailerName.test(match[1]))) {
+        throw new Error(`Mention d'attribution assistant detectee dans ${rel}`);
+      }
+    }
+  });
+
+  return {
+    skillRoot,
+    skillMdChars: skillText.length,
+    status: checks.some(c => !c.ok) ? "failed" : "passed",
+    checks,
+    warnings,
+    sha256: copy?.hashes ?? {},
+  };
 }
 
-const failed = checks.filter((c) => !c.ok);
-const skillLength = fs.existsSync(skillMdPath) ? fs.readFileSync(skillMdPath, "utf-8").length : 0;
-
-if (jsonMode) {
-  console.log(
-    JSON.stringify(
-      {
-        skillRoot,
-        skillMdChars: skillLength,
-        status: failed.length === 0 ? "passed" : "failed",
-        checks,
-        warnings,
-        sha256: hashes,
-      },
-      null,
-      2,
-    ),
-  );
-} else {
+function printTextReport({ checks, warnings, skillMdChars: skillLength, sha256: hashes }) {
   for (const c of checks) {
+    if (c.warning) continue;
     if (c.ok) {
       console.log(`PASS: ${c.name}`);
     } else {
@@ -231,7 +293,42 @@ if (jsonMode) {
   for (const [rel, h] of Object.entries(hashes)) {
     console.log(`  ${h}  ${rel}`);
   }
-  console.log(`\nResultat : ${checks.length - failed.length} passe(s), ${failed.length} echec(s).`);
+  const failed = checks.filter(c => !c.ok);
+  const passed = checks.filter(c => c.ok && !c.warning).length;
+  const warningCount = warnings.length ? `, ${warnings.length} avertissement(s)` : "";
+  console.log(`\nResultat : ${passed} passe(s), ${failed.length} echec(s)${warningCount}.`);
 }
 
-if (failed.length > 0) process.exit(1);
+function runCli() {
+  let args;
+  try {
+    args = parseArgs({
+      allowPositionals: true,
+      options: { json: { type: "boolean" }, profile: { type: "string", default: "standard" } },
+    });
+    if (args.positionals.length !== 1) throw new Error("Un dossier de skill est requis.");
+  } catch (error) {
+    console.error(error.message);
+    console.error("Usage : node scripts/check-skill-copy.mjs <dossier-skill> [--json] [--profile standard|mon-standard]");
+    return 2;
+  }
+  let report;
+  try {
+    report = checkSkillCopy(args.positionals[0], args.values);
+  } catch (error) {
+    console.error(error.message);
+    return 2;
+  }
+  if (args.values.json) console.log(JSON.stringify(report, null, 2));
+  else printTextReport(report);
+  return report.status === "passed" ? 0 : 1;
+}
+
+function isCliEntry() {
+  if (typeof import.meta.main === "boolean") return import.meta.main;
+  const entry = process.argv[1];
+  return Boolean(entry && fs.existsSync(entry) &&
+    path.relative(fs.realpathSync.native(entry), fs.realpathSync.native(fileURLToPath(import.meta.url))) === "");
+}
+
+if (isCliEntry()) process.exitCode = runCli();

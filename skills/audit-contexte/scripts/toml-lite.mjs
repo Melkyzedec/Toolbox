@@ -48,7 +48,12 @@ export function parseToml(text) {
       if (quote !== '"' || char !== '\\') { value += char; continue; }
       if (multiline && match(/[ \t]*\n[ \t\n]*/y) !== undefined) continue;
       const code = match(/u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|x[0-9A-Fa-f]{2}/y);
-      if (code) { value += String.fromCodePoint(Number.parseInt(code.slice(1), 16)); continue; }
+      if (code) {
+        const point = Number.parseInt(code.slice(1), 16);
+        if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) error();
+        value += String.fromCodePoint(point);
+        continue;
+      }
       if (!Object.hasOwn(ESCAPES, source[pos])) error();
       value += ESCAPES[source[pos]];
       pos += 1;

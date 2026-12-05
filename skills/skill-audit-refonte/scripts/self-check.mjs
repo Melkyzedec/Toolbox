@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,11 +82,8 @@ check("4. Chaque annexe d'etape possede 'Termine quand' et tous les garde-fous c
   assert.match(all, /2 allers-retours/i, "Plafond de 2 allers-retours manquant");
   assert.match(all, /gabarit standard en 7 sections/i, "Gabarit de rapport en 7 sections manquant");
   assert.match(all, /scanner externe absent/i, "Gestion autonome sans scanner externe manquante");
-  assert.match(all, /5 demandes positives/i, "5 demandes positives manquantes");
-  assert.match(all, /5 demandes voisines/i, "5 demandes voisines negatives manquantes");
   assert.match(all, /Trois sc[eé]narios|3 comparaisons/i, "3 scenarios temoin/candidat manquants");
   assert.match(all, /calibration/i, "Calibration decouverte vs chargement manquante");
-  assert.match(all, /10\/10[^\n]{0,80}chaque outil cibl[eé]/i, "Seuil 10/10 par outil cible manquant");
   assert.match(all, /revue ind[eé]pendante/i, "Revue independante manquante");
   assert.match(all, /Aucun d[eé]ploiement ni publication sans accord explicite/i, "Blocage deploiement sans accord manquant");
 });
@@ -98,21 +96,64 @@ check("5. Script generique check-skill-copy.mjs present et reference dans etape-
 });
 
 check("6. Cartographie Mermaid presente dans references/processus.md", () => {
+  const guide = fs.readFileSync(path.join(SKILL_ROOT, "SKILL.md"), "utf-8");
+  assert.ok(guide.split(/\r?\n/).some(line => line.includes("references/processus.md") && /carte humaine/i.test(line)),
+    "Préciser l’usage humain de la cartographie à côté de son lien");
   const proc = fs.readFileSync(path.join(SKILL_ROOT, "references/processus.md"), "utf-8");
   assert.match(proc, /```mermaid\r?\nflowchart /i, "Diagramme Mermaid flowchart manquant dans processus.md");
 });
 
 check("7. Zero chemin prive (/ ou \\) ni credit d'auteur assistant dans toute la skill", () => {
-  const privRe = /[A-Z]:[\\/](?:Users|CURSOR)[\\/]/i;
-  const attrRe = new RegExp(
-    "(?:^|\\s)(?:Co-Authored[-]By:|Generated[ ]with|Developed[ ]by|Cod[eé][ ]par\\s+(?:Claude|Gemini|Codex))",
-    "i",
-  );
-  for (const rel of ALL_MD) {
-    const txt = fs.readFileSync(path.join(SKILL_ROOT, rel), "utf-8");
-    assert.doesNotMatch(txt, privRe, `Chemin prive detecte dans ${rel}`);
-    assert.doesNotMatch(txt, attrRe, `Mention d'attribution detectee dans ${rel}`);
+  const checker = path.join(__dirname, "check-skill-copy.mjs");
+  let output;
+  try {
+    output = execFileSync(process.execPath, [checker, SKILL_ROOT, "--json"], { encoding: "utf8", windowsHide: true });
+  } catch (error) {
+    if (error.status !== 1 || !error.stdout) throw error;
+    output = error.stdout;
   }
+  const { checks } = JSON.parse(output);
+  const hygiene = checks.find(result => result.name.startsWith("4."));
+  assert.ok(hygiene?.ok, hygiene?.error ?? "Inventaire incomplet, contrôle 4 indisponible");
+});
+
+check("8. Essais presentes comme un test de fumee qualitatif, sans ancien protocole chiffre", () => {
+  const read = (rel) => fs.readFileSync(path.join(SKILL_ROOT, rel), "utf-8");
+  const skill = read("SKILL.md");
+  const e4 = read("references/etape-4-verdict-et-revue.md");
+  const all = ALL_MD.map(read).join("\n");
+  assert.match(skill, /test de fum[eé]e/i, "SKILL.md doit presenter les essais comme un test de fumee");
+  assert.match(e4, /test de fum[eé]e qualitatif/i, "etape-4 doit qualifier le resultat de test de fumee qualitatif");
+  assert.doesNotMatch(all, /refonte prouv[eé]e/i, "Vocabulaire 'refonte prouvee' encore present");
+  assert.doesNotMatch(all, /\b10\/10\b|\b10 demandes\b|score de d[eé]clenchement/i, "Ancien seuil chiffre (10/10, 10 demandes, score) encore present");
+});
+
+check("9. Audit leger par defaut, catalogue complet actif et 3 a 5 demandes pieges", () => {
+  const read = (rel) => fs.readFileSync(path.join(SKILL_ROOT, rel), "utf-8");
+  const skill = read("SKILL.md");
+  const e1 = read("references/etape-1-cadrage-et-recette.md");
+  const e3 = read("references/etape-3-essais-isoles.md");
+  assert.match(skill, /Audit l[eé]ger[^\n]{0,60}par d[eé]faut/i, "SKILL.md doit proposer l'Audit leger par defaut");
+  assert.match(e1, /Audit l[eé]ger[^\n]{0,60}par d[eé]faut/i, "etape-1 doit proposer l'Audit leger par defaut");
+  assert.match(e3, /catalogue complet/i, "etape-3 doit garder le catalogue complet actif pendant le test de declenchement");
+  assert.match(e1, /3 [àa] 5 demandes pi[eè]ges/i, "etape-1 doit prevoir 3 a 5 demandes pieges");
+});
+
+check("10. Demandes de diagnostic separees des demandes de notation", () => {
+  const read = (rel) => fs.readFileSync(path.join(SKILL_ROOT, rel), "utf-8");
+  const e1 = read("references/etape-1-cadrage-et-recette.md");
+  const e4 = read("references/etape-4-verdict-et-revue.md");
+  assert.match(e1, /demandes de diagnostic/i, "etape-1 doit lister les demandes de diagnostic");
+  assert.match(e1, /demandes de notation/i, "etape-1 doit lister a part les demandes de notation");
+  const section4 = e4.split(/\r?\n/).find(line => /^4\. /.test(line)) ?? "";
+  assert.match(section4, /diagnostic/i, "Section 4 du rapport : resultats de diagnostic manquants");
+  assert.match(section4, /notation/i, "Section 4 du rapport : resultats de notation separes manquants");
+});
+
+check("11. Audit leger avec rapport court plutot que le gabarit complet", () => {
+  const e4 = fs.readFileSync(path.join(SKILL_ROOT, "references/etape-4-verdict-et-revue.md"), "utf-8");
+  assert.match(e4, /Audit l[eé]ger[^\n]{0,120}rapport court/i, "etape-4 doit prevoir un rapport court en Audit leger");
+  assert.match(e4, /rapport court[^\n]{0,200}sections? 1[^\n]{0,40}3[^\n]{0,40}6[^\n]{0,40}7/i, "Le rapport court doit lister ses sections (1, 3, 6, 7)");
 });
 
 console.log(`\nResultat : ${passed} passe(s), ${failed} echec(s).`);

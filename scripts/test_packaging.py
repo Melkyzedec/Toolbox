@@ -6,6 +6,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -195,6 +197,46 @@ class TestManifests(unittest.TestCase):
 
 
 class TestReadme(unittest.TestCase):
+    def test_audit_commands_from_an_installed_skill(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="CANARY_TEST_install_") as folder:
+            base = Path(folder)
+            workspace = base / "CANARY_TEST projet tiers"
+            profile = base / "CANARY_TEST profil"
+            workspace.mkdir()
+            profile.mkdir()
+            rule = "CANARY_TEST_regle_du_projet\n"
+            (workspace / "AGENTS.md").write_text(rule, encoding="utf-8", newline="\n")
+            for index, installed in enumerate([workspace / ".agents/skills/audit-contexte",
+                                               base / "CANARY_TEST plugin local/skills/audit-contexte"]):
+                with self.subTest(installation=index):
+                    shutil.copytree(SKILLS_DIR / "audit-contexte", installed)
+                    guide = read_utf8_no_bom(installed / "SKILL.md")
+                    examples = re.findall(r"^\s*(node [^\r\n]+)", guide, re.M)
+                    self.assertGreater(len(examples), index, "Exemple absent pour cette installation")
+                    args = shlex.split(examples[index].replace("<dossier-de-la-skill>", installed.as_posix()))
+                    self.assertEqual(args[0], "node")
+                    self.assertEqual(Path(args[1]).name, "audit-contexte.mjs")
+                    self.assertIn(args[2:], ([], ["--workspace", "."]))
+                    result = subprocess.run([*args, "--home", str(profile), "--format", "json"],
+                                            cwd=workspace, capture_output=True, encoding="utf-8", timeout=15)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(Path(report["workspace"]), workspace)
+                    self.assertTrue(any(Path(r["source"]) == workspace / "AGENTS.md" and r["chars"] == len(rule)
+                                        for r in report["tools"]["codex"]["rules"]))
+                    shutil.rmtree(installed)
+
+    def test_install_prompt_checks_the_installed_files(self) -> None:
+        text = read_utf8_no_bom(REPO_ROOT / "README.md")
+        prompt = re.search(r"^### Prompt prêt à copier[^\n]*\n.*?^```text\r?\n(.*?)^```", text, re.M | re.S)
+        self.assertIsNotNone(prompt)
+        instructions = prompt.group(1)
+        self.assertNotIn("test_packaging.py", instructions)
+        self.assertIn("SKILL.md", instructions)
+        for script in ("scripts/audit-contexte.mjs", "scripts/toml-lite.mjs"):
+            self.assertIn(script, instructions)
+            self.assertTrue((SKILLS_DIR / "audit-contexte" / script).is_file())
+
     def test_readme_install_sections_and_safety(self) -> None:
         readme_path = REPO_ROOT / "README.md"
         text = read_utf8_no_bom(readme_path)
