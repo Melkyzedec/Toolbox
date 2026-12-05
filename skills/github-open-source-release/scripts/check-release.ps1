@@ -366,7 +366,7 @@ function Invoke-DlpCheckOnText {
     foreach ($line in ($Text -split "\r?\n")) {
         if (!$line) { continue }
         # The CANARY_TEST_ marker never exempts a whole line. Only a matched value that carries the marker
-        # itself (a path such as C:\Users\CANARY_TEST_user) is exempted. IBAN, NIR and phone numbers cannot
+        # itself (for example a synthetic user profile path) is exempted. IBAN, NIR and phone numbers cannot
         # carry it: test fixtures must build such values at run time instead of storing them.
         if ($line -cmatch $SecretShapeRegex) { throw 'secret-pattern' }
         foreach ($pathRegex in @($PrivateWinCursorRegex, $PrivateWinUsersRegex, $PrivateUnixUsersRegex, $PrivateInternalDirRegex, $PrivateWinPersonalDirRegex, $PrivateUncShareRegex)) {
