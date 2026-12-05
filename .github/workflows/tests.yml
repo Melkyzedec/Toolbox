@@ -62,6 +62,35 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
+      - name: Install pinned Gitleaks (SHA-256 verified)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITLEAKS_PATH -and (Test-Path -LiteralPath $env:GITLEAKS_PATH -PathType Leaf)) {
+            exit 0
+          }
+          $existing = Get-Command gitleaks -CommandType Application -ErrorAction SilentlyContinue
+          if ($existing) {
+            "GITLEAKS_PATH=$($existing.Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            exit 0
+          }
+          $version = '8.30.1'
+          $expectedSha256 = 'd29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e'
+          $zipPath = Join-Path $env:RUNNER_TEMP "gitleaks_${version}_windows_x64.zip"
+          $outDir = Join-Path $env:RUNNER_TEMP "gitleaks_${version}"
+          $url = "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_windows_x64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
+          $actualSha256 = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "Gitleaks SHA-256 mismatch: expected $expectedSha256, got $actualSha256"
+          }
+          Expand-Archive -LiteralPath $zipPath -DestinationPath $outDir -Force
+          $exePath = Join-Path $outDir 'gitleaks.exe'
+          if (!(Test-Path -LiteralPath $exePath -PathType Leaf)) {
+            throw "gitleaks.exe not found in extracted archive."
+          }
+          "GITLEAKS_PATH=$exePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Run release tests with preinstalled Gitleaks
         shell: pwsh
         run: |
