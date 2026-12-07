@@ -100,6 +100,11 @@ function Expect([string]$label, [string]$dir, [string]$expected, [string]$gitRoo
 
 try {
   New-Item -ItemType Directory $root | Out-Null
+  # Windows PowerShell 5.1 lit en ANSI un script sans BOM : le scanner doit rester en ASCII pur, sans BOM
+  # (un BOM a aussi un octet non ASCII, et la CI les refuse).
+  $nonAscii = @([IO.File]::ReadAllBytes($scanner) | Where-Object { $_ -gt 0x7F }).Count
+  Check 'scanner en ASCII pur, sans BOM' ($nonAscii -eq 0) "$nonAscii octet(s) non ASCII"
+
   # Témoins
   $d = New-Case 'temoin'; W $d 'app.py' "print('ok')`n"; Expect 'témoin propre' $d 'passed'
   $d = New-Case 'binaire'; [IO.File]::WriteAllBytes((Join-Path $d 'image.png'), [byte[]](0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 13, 0, 1, 2, 3)); Expect 'image binaire opaque bloquée (M-19 fail-closed)' $d 'artifact-dlp/unscannable-content'
@@ -153,6 +158,9 @@ try {
   # CA-06 : chemins privés sur un autre disque ou un partage réseau
   $d = New-Case 'autre-disque'; W $d 'notes.md' ("Factures dans D:" + "\Clients\Dupont SARL\2026`n"); Expect 'CA-06 dossier client sur un autre disque' $d 'artifact-dlp/dlp-private-path'
   $d = New-Case 'onedrive'; W $d 'notes.md' ("Copie dans F:" + "\OneDrive\Documents\paie.xlsx`n"); Expect 'CA-06 OneDrive sur un autre disque' $d 'artifact-dlp/dlp-private-path'
+  # Nom assemblé par code : le cas échoue si le moteur lit le scanner avec un mauvais encodage.
+  $accented = 'T' + [char]0x00E9 + 'l' + [char]0x00E9 + 'chargements'
+  $d = New-Case 'dossier-accentue'; W $d 'notes.md' ("Copie dans D:" + "\$accented\releve.csv`n"); Expect 'CA-06 dossier Téléchargements accentué' $d 'artifact-dlp/dlp-private-path'
   $d = New-Case 'unc'; W $d 'notes.md' ("Partage \\" + "SERVEUR-MAX\paie\janvier`n"); Expect 'CA-06 partage réseau nommé' $d 'artifact-dlp/dlp-private-path'
   $d = New-Case 'chemins-neutres'; W $d 'doc.md' ("Exemples : C:\Windows\System32, C:\Program Files\App, C:\chemin\racine-autorisee, D:\data\exemple.txt, \\" + "localhost\c$\Windows, \\" + "?\C:\Windows, \\" + ".\NUL, //serveur/partage/fichier.txt`n"); Expect 'CA-06 témoin : chemins système et exemples acceptés' $d 'passed'
 
