@@ -30,7 +30,7 @@ $PrivateUnixUsersRegex = '(?:^|[\s"''`(=:])/(?:Users|home)/(?!(?:runner|ubuntu|r
 # name (a .gitignore entry, a relative mention) and generic home placeholders (~, $HOME, %USERPROFILE%) stay allowed.
 $PrivateInternalDirRegex = '(?i)(?<!(?:~|\$HOME|%USERPROFILE%|\$env:USERPROFILE)[\\/]+)(?<=[\w-][\\/]+)\.(?:memento' + '|codex' + '|gemini)(?:[\\/]|$)'
 # Personal folders on any drive (client files, synced clouds, documents) and named network shares.
-$PrivateWinPersonalDirRegex = '(?i)\b[A-Z]:[\\/]+(?:[^\\/\r\n"''`<>|:*?]+[\\/]+){0,6}?(?:Clients?|OneDrive[^\\/\r\n]*|Dropbox|Google Drive|Documents|Mes documents|Desktop|Bureau|Downloads|T[ée]l[ée]chargements|Factures|Paie)(?=[\\/]|$|[\s"''`])'
+$PrivateWinPersonalDirRegex = '(?i)\b[A-Z]:[\\/]+(?:[^\\/\r\n"''`<>|:*?]+[\\/]+){0,6}?(?:Clients?|OneDrive[^\\/\r\n]*|Dropbox|Google Drive|Documents|Mes documents|Desktop|Bureau|Downloads|T[\u00E9e]l[\u00E9e]chargements|Factures|Paie)(?=[\\/]|$|[\s"''`])'
 $PrivateUncShareRegex = '(?i)(?<![\\\w])\\\\(?!(?:localhost|127\.0\.0\.1|wsl\$|wsl\.localhost|server|serveur|host|machine|nas|example[\w.-]*)\\)[A-Za-z0-9][A-Za-z0-9._-]{1,62}\\[^\\\s]+'
 # A credential written as a literal value: `password = '...'`, "api_key": "...", and in configuration files
 # (YAML, INI, .npmrc, .pypirc...) also an unquoted `secret: value`. Placeholders and environment lookups pass.
