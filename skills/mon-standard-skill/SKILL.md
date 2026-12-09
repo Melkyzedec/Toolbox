@@ -1,12 +1,6 @@
 ---
 name: mon-standard-skill
-description: >
-  Standard personnel optionnel (complémentaire aux guides natifs de création de
-  skills) pour concevoir, durcir, valider et distribuer une skill sur Windows entre
-  Antigravity, Codex, Claude Code et Claude Desktop. Utiliser quand ce standard est
-  demandé ou adopté par le projet pour créer, empaqueter (.zip) ou synchroniser une
-  skill. Ne pas utiliser pour l'audit ou la refonte qualifiée d'une skill existante
-  (domaine de skill-audit-refonte).
+description: Standard personnel optionnel (complémentaire aux guides natifs de création de skills) pour concevoir, durcir, valider et distribuer une skill sur Windows entre Antigravity, Codex, Claude Code et Claude Desktop. Utiliser quand ce standard est demandé ou adopté par le projet pour créer, empaqueter (.zip) ou synchroniser une skill. Ne pas utiliser pour l'audit ou la refonte qualifiée d'une skill existante (domaine de skill-audit-refonte).
 ---
 
 # Standard Personnel de Création & Distribution de Skills (Windows Multi-Outils)
@@ -29,5 +23,6 @@ Ce standard optionnel complète les guides natifs d'Antigravity et de Codex (non
 
 ## Lire l'annexe correspondant à l'étape (1 puis 2 pour une création complète)
 1. **Concevoir, sécuriser (DLP / `Skill-Scanner`) et cartographier la skill** *(obligatoire aussi lors d'une mise à jour modifiant une étape, un mode ou un garde-fou)* : lis [references/conception-securite-dlp.md](references/conception-securite-dlp.md).
-2. **Distribuer, empaqueter (`.zip`) et valider (`0 USD`), avec le profil Max optionnel (zones et copies globales)** : lis [references/distribution-validation.md](references/distribution-validation.md).
-3. **Vue d'ensemble du cycle** *(carte humaine uniquement — ne jamais charger en exécution courante)* : consulte [references/processus.md](references/processus.md).
+2. **Guide de démarrage utilisateur (`guided-install`, obligatoire en fin de conception) :** applique la skill `guided-install` (format léger pour une skill : `references/guide.md`, table source unique des besoins, zéro commande à taper par la personne, journal et désinstallation dans l'ordre inverse).
+3. **Distribuer, empaqueter (`.zip`) et valider (`0 USD`), avec le profil Max optionnel (zones et copies globales)** : lis [references/distribution-validation.md](references/distribution-validation.md).
+4. **Vue d'ensemble du cycle** *(carte humaine uniquement — ne jamais charger en exécution courante)* : consulte [references/processus.md](references/processus.md).

@@ -1,11 +1,6 @@
 ---
 name: kanban-tasks
-description: >
-  Gère un tableau Kanban Markdown local (1 fichier .md par carte) avec vue KANBAN.md
-  compatible Obsidian, export HTML autonome interactif (Kanban, Horizons, Frise),
-  dépendances, métriques de flux et rituels courts. Utiliser dès que l'utilisateur
-  veut créer, consulter, trier, planifier ou piloter des tâches dans un tableau Kanban
-  local.
+description: Gère un tableau Kanban Markdown local (1 fichier .md par carte) avec vue KANBAN.md compatible Obsidian, export HTML autonome interactif (Kanban, Horizons, Frise), dépendances, métriques de flux et rituels courts. Utiliser dès que l'utilisateur veut créer, consulter, trier, planifier ou piloter des tâches dans un tableau Kanban local.
 ---
 
 # Kanban Tasks — Tableau Markdown & Planification Souple
@@ -63,5 +58,5 @@ Toutes les commandes acceptent `--dir <dossier-tableau>` et `--json`.
 
 ## 6. Références
 - Schéma complet (`kanban.json`, frontmatter YAML plat, `history`, `batch --stdin`, compatibilité Obsidian) : `references/schema.md`.
-- Cartographie des processus & architecture : `references/processus.md`.
+- Cartographie des processus & architecture : `references/processus.md` *(carte humaine uniquement — ne jamais charger en exécution courante)*.
 - Règle d'entrée d'un projet dans un Kanban multi-projets (projets suivis, exclus et motif) : `references/entree-projets.md`.
