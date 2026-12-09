@@ -222,3 +222,79 @@ test('checkPatch returns skip status before weakened assertion status in each la
     assert.equal(checkPatch(patchFile(name, before, after)), 1, name);
   }
 });
+
+// Contre-audit 2bf7c19 (constats 8 à 12).
+test('P13 PowerShell Check and Expect helper calls count as assertions, not their definitions', () => {
+  const ps = 'tests/CANARY_TEST.ps1';
+  assert.equal(checkPatch(patchFile(ps, "Check 'CANARY_TEST_a' ($x -eq 1) 'detail'", '')), 2, 'Check retiré');
+  assert.equal(checkPatch(patchFile(ps, "Expect 'CANARY_TEST_a' $d 'passed'", '')), 2, 'Expect retiré');
+  assert.equal(checkPatch(patchFile(ps, "Check 'CANARY_TEST_a' ($x -eq 1) 'detail'", "Check 'CANARY_TEST_a' ($true) 'detail'")), 2, 'Check affaibli');
+  assert.equal(checkPatch(patchFile(ps, '', "Check 'CANARY_TEST_a' ($x -eq 1) 'detail'", { created: true })), 0, 'nouveau fichier avec Check');
+  assert.equal(checkPatch(patchFile(ps, '', "Expect 'CANARY_TEST_a' $d 'passed'", { created: true })), 0, 'nouveau fichier avec Expect');
+  const definitionOnly = 'function Check([string]$label, [bool]$ok) {\n  if ($ok) { Write-Output ok }\n}';
+  assert.equal(checkPatch(patchFile(ps, '', definitionOnly, { created: true })), 2, 'une définition seule n\'est pas une assertion');
+});
+
+test('P13 blocks skipTest, expectedFailure, xfail, -Pending, dead branches and empty catch', () => {
+  const py = 'tests/test_CANARY.py';
+  const js = 'tests/CANARY_TEST.test.js';
+  const ps = 'tests/CANARY_TEST.tests.ps1';
+  const pyBase = 'def test_canary(self):\n    self.assertEqual(a, 1)';
+  const cases = [
+    [py, pyBase, 'def test_canary(self):\n    self.skipTest("CANARY_TEST_")\n    self.assertEqual(a, 1)', 'skipTest'],
+    [py, pyBase, '@unittest.expectedFailure\n' + pyBase, 'expectedFailure'],
+    [py, pyBase, '@pytest.mark.xfail\n' + pyBase, 'pytest.mark.xfail'],
+    [py, pyBase, 'def test_canary(self):\n    pytest.xfail("CANARY_TEST_")\n    self.assertEqual(a, 1)', 'pytest.xfail()'],
+    [py, pyBase, 'def test_canary(self):\n    if False:\n        self.assertEqual(a, 1)', 'if False:'],
+    [py, pyBase, 'def test_canary(self):\n    if 0:\n        self.assertEqual(a, 1)', 'if 0:'],
+    [js, 'assert.equal(a, 1);', 'if (0) {\n  assert.equal(a, 1);\n}', 'if (0)'],
+    [js, 'assert.equal(a, 1);', 'try {\n  assert.equal(a, 1);\n} catch (e) {}', 'catch (e) {}'],
+    [js, 'assert.equal(a, 1);', 'try {\n  assert.equal(a, 1);\n} catch {\n}', 'catch {} multi-ligne'],
+    [ps, "It 'CANARY_TEST_' { $a | Should -Be 1 }", "It 'CANARY_TEST_' -Pending { $a | Should -Be 1 }", '-Pending'],
+    [ps, "It 'CANARY_TEST_' { $a | Should -Be 1 }", "It 'CANARY_TEST_' { Set-ItResult -Skipped; $a | Should -Be 1 }", 'Set-ItResult -Skipped'],
+    [ps, "It 'CANARY_TEST_' { $a | Should -Be 1 }", "It 'CANARY_TEST_' { if ($false) { $a | Should -Be 1 } }", 'if ($false)'],
+    [ps, "It 'CANARY_TEST_' { $a | Should -Be 1 }", "It 'CANARY_TEST_' { try { $a | Should -Be 1 } catch {} }", 'catch {}'],
+  ];
+  for (const [name, before, after, label] of cases) {
+    assert.equal(checkPatch(patchFile(name, before, after)), 1, label);
+  }
+  // Témoins : mots cités en commentaire ou en chaîne, catch qui fait quelque chose.
+  assert.equal(checkPatch(patchFile(py, pyBase, pyBase + '\n# self.skipTest, xfail, if False:\nnote = "expectedFailure"')), 0, 'témoin py');
+  assert.equal(checkPatch(patchFile(js, 'assert.equal(a, 1);', 'try {\n  assert.equal(a, 1);\n} catch (e) {\n  throw e;\n}\n// if (0) {} catch {}')), 0, 'témoin js');
+  assert.equal(checkPatch(patchFile(ps, "It 'CANARY_TEST_' {\n  $a | Should -Be 1\n}", "It 'CANARY_TEST_' {\n  try {\n  $a | Should -Be 1\n  } catch { throw }\n}\n# -Pending, if ($false), catch {}")), 0, 'témoin ps1');
+});
+
+test('P13 early return before an assertion is blocked in Python and PowerShell, not in a helper', () => {
+  assert.equal(checkPatch(patchFile('tests/test_CANARY.py', 'def test_canary():\n    assert a == 1',
+    'def test_canary():\n    return\n    assert a == 1')), 1, 'return Python');
+  assert.equal(checkPatch(patchFile('tests/CANARY_TEST.tests.ps1', "It 'CANARY_TEST_' {\n  $a | Should -Be 1\n}",
+    "It 'CANARY_TEST_' {\n  return\n  $a | Should -Be 1\n}")), 1, 'return PowerShell');
+  assert.equal(checkPatch(patchFile('tests/CANARY_TEST.test.js', "test('c', () => {\n  assert.equal(a, 1);\n});",
+    "test('c', () => {\n  return;\n  assert.equal(a, 1);\n});")), 1, 'return JavaScript');
+  assert.equal(checkPatch(patchFile('tests/test_CANARY.py', 'def test_canary():\n    assert helper() == 1',
+    'def helper():\n    return 1\n\ndef test_canary():\n    assert helper() == 1')), 0, 'témoin : return dans une fonction utilitaire Python');
+  assert.equal(checkPatch(patchFile('tests/test_CANARY.py', 'def test_canary():\n    assert a == 1',
+    'def test_canary():\n    if a is None:\n        return\n    assert a == 1')), 0, 'témoin : return conditionnel Python');
+  assert.equal(checkPatch(patchFile('tests/CANARY_TEST.tests.ps1', "It 'CANARY_TEST_' {\n  $a | Should -Be 1\n}",
+    "function Get-A { return 1 }\nIt 'CANARY_TEST_' {\n  $a | Should -Be 1\n}")), 0, 'témoin : return dans une fonction PowerShell');
+});
+
+test('P13 support files under tests/fixtures|helpers|mocks may hold no assertion, other test files may not', () => {
+  for (const name of ['tests/fixtures/CANARY_TEST.mjs', 'tests/helpers/CANARY_TEST.py', 'spec/mocks/CANARY_TEST.ps1']) {
+    assert.equal(checkPatch(patchFile(name, '', 'const value = 1;', { created: true })), 0, name);
+  }
+  for (const name of ['tests/CANARY_TEST.mjs', 'tests/fixtures-like/CANARY_TEST.py', 'src/fixtures/CANARY_TEST.test.js']) {
+    assert.equal(checkPatch(patchFile(name, '', 'const value = 1;', { created: true })), 2, name);
+  }
+});
+
+test('P13 reassigning or redefining assert is blocked, importing it is not', () => {
+  const js = 'tests/CANARY_TEST.test.js';
+  for (const after of ['assert = () => {};\nassert.equal(a, 1);', 'assert.equal = () => {};\nassert.equal(a, 1);',
+    "assert['ok'] = () => {};\nassert.equal(a, 1);", 'function assert() {}\nassert.equal(a, 1);', 'let assert;\nassert.equal(a, 1);']) {
+    assert.equal(checkPatch(patchFile(js, 'assert.equal(a, 1);', after)), 1, after);
+  }
+  for (const after of ["const assert = require('node:assert');\nassert.equal(a, 1);", "const assert = require('assert/strict');\nassert.equal(a, 1);"]) {
+    assert.equal(checkPatch(patchFile(js, 'assert.equal(a, 1);', after)), 0, after);
+  }
+});

@@ -1,4 +1,5 @@
-param([string]$Gitleaks = $env:GITLEAKS_PATH)
+param([string]$Gitleaks = $env:GITLEAKS_PATH, [string]$Only)
+# -Only <regex> : boucle de dev seulement, ne joue que les cas dont le libellé correspond. Jamais en clôture ni en CI.
 # Tests hostiles de check-release.ps1 (contre-audits du 26/11/2026 : CA-02 à CA-12, T3, puis C-01, M-05, M-06, M-09, m-04, m-07).
 # Données 100 % fictives générées à la volée, dossiers temporaires supprimés en fin d'exécution.
 # Usage : pwsh -NoProfile -File tests/test-check-release.ps1 -Gitleaks <chemin de gitleaks>
@@ -69,29 +70,38 @@ function New-HostileZip([string]$path, [object[]]$entries) {
 }
 function Invoke-Scan([string[]]$extra) {
   $out = (& $engine -NoProfile -File $scanner @extra 2>&1 | Out-String).Trim()
+  $code = $LASTEXITCODE
   $json = $out -split "`n" | Where-Object { $_ -match '^\{' } | Select-Object -Last 1
   $obj = $null; try { $obj = $json | ConvertFrom-Json } catch {}
-  return @{ out = $out; obj = $obj }
+  # Contre-audit 2bf7c19 : le code de sortie doit confirmer le JSON (passed = 0, blocked = 1), sinon le résultat est rejeté.
+  if ($obj -and !(($obj.status -eq 'passed' -and $code -eq 0) -or ($obj.status -eq 'blocked' -and $code -eq 1))) {
+    $out += " (code de sortie $code incohérent avec status=$($obj.status))"; $obj = $null
+  }
+  return @{ out = $out; obj = $obj; code = $code }
 }
+function Want([string]$label) { return (!$script:Only) -or ($label -match $script:Only) }
 function Test-NoLeak([string]$out) {
   foreach ($v in $script:sensitive) { if ($v -and $out.Contains($v)) { return $false } }
   return $true
 }
 function Check([string]$label, [bool]$ok, [string]$detail) {
+  if (!(Want $label)) { return }
   $script:count++
   if ($ok) { Write-Output "PASS $label" } else { $script:failures++; Write-Output "FAIL $label : $detail" }
 }
-function Expect([string]$label, [string]$dir, [string]$expected, [string]$gitRoot) {
+function Expect([string]$label, [string]$dir, [string]$expected, [string]$gitRoot, [string[]]$more = @()) {
+  if (!(Want $label)) { return }
   $script:count++
   $scanArgs = @('-ArtifactPath', $dir)
   $scanArgs += if ($gitRoot) { @('-GitRoot', $gitRoot) } else { @('-Fast') }
+  $scanArgs += $more
   $res = Invoke-Scan $scanArgs
   $out = $res.out; $obj = $res.obj
   $got = if ($obj.status -eq 'passed') { 'passed' } elseif ($obj) { "$($obj.stage)/$($obj.reason)" } else { 'erreur' }
   $ok = if ($expected -eq 'passed') { $got -eq 'passed' } else { $got -eq $expected }
   if ($ok -and $got -eq 'passed') {
     # Un succès doit porter une empreinte et le mode réellement exécuté.
-    $wantMode = if ($gitRoot) { 'full' } else { 'fast' }
+    $wantMode = if ($gitRoot -and $more -notcontains '-Fast') { 'full' } else { 'fast' }
     if ($obj.sha256 -notmatch '^[0-9A-F]{64}$' -or $obj.mode -ne $wantMode) { $ok = $false; $got += " (mode=$($obj.mode), sha256=$($obj.sha256))" }
   }
   if (!(Test-NoLeak $out)) { $ok = $false; $got += ' (valeur affichée !)' }
@@ -254,6 +264,30 @@ try {
   Expect 'T3 témoin : variables d''environnement, valeurs vides et exemples acceptés' $d 'passed'
   $d = New-Case 'pw-canary'; W $d 'test_auth.py' ("password = 'CANARY_TEST_motdepasse'`n"); Expect 'T3 témoin : mot de passe fictif CANARY_TEST_ accepté' $d 'passed'
 
+  # Contre-audit 2bf7c19 (P0.2) : un mot fictif en tête de valeur n'exempte plus un secret ; backticks et espaces
+  foreach ($v in @('trueProdSecret99', 'exampleProdSecret99', 'fakeProdSecret99', 'nullProdSecret99', 'changemeProdSecret99')) {
+    $sensitive.Add($v)
+    $d = New-Case ('p02-prefixe-' + $v); W $d 'cfg.py' ("pass" + "word = '$v'`n"); Expect "P02 placeholder en tête seulement : $v bloqué" $d 'artifact-dlp/hardcoded-credential'
+  }
+  $d = New-Case 'p02-prefixe-yaml'; W $d 'app.yml' ("tok" + "en: trueProdSecret99`n"); Expect 'P02 placeholder en tête seulement (YAML nu) bloqué' $d 'artifact-dlp/hardcoded-credential'
+  $pwSpace = 'Soud' + 'ure 2026!'; $sensitive.Add($pwSpace)
+  $d = New-Case 'p02-backtick'; W $d 'db.js' ("const db" + "Password = ``$pw``;`n"); Expect 'P02 secret entre backticks (JavaScript) bloqué' $d 'artifact-dlp/hardcoded-credential'
+  $d = New-Case 'p02-espace'; W $d 'settings.py' ("PASS" + "WORD = `"$pwSpace`"`n"); Expect 'P02 secret avec espace bloqué' $d 'artifact-dlp/hardcoded-credential'
+  $d = New-Case 'p02-backtick-espace'; W $d 'db.js' ("const db" + "Password = ``$pwSpace``;`n"); Expect 'P02 secret avec espace entre backticks bloqué' $d 'artifact-dlp/hardcoded-credential'
+  $d = New-Case 'p02-temoins'; W $d 'i18n.json' ("{ `"pass" + "word`": `"Mot de passe`", `"tok" + "en`": `"Jeton d'accès oublié ?`" }`n"); W $d 'cfg.py' ("pass" + "word = 'example'`ntoken = 'true'`napi_key = 'your_api_key_here'`nsecret = ``" + '${SECRET}' + "```n"); W $d 'auth.js' ("const tok" + "en = ``" + '${process.env.TOKEN}' + "``;`n")
+  Expect 'P02 témoin : libellés i18n, mots fictifs entiers et gabarits acceptés' $d 'passed'
+  # Une valeur entre backticks qui interpole ${...} au milieu est calculée à l'exécution, pas écrite en dur.
+  $d = New-Case 'p02-backtick-gabarit'; W $d 'f15.test.mjs' ("const dummySec" + "ret = ``f15-" + '${randomBytes(16).toString(''hex'')}' + "``;`n")
+  Expect 'P02 témoin : gabarit JavaScript interpolé au milieu accepté' $d 'passed'
+  $d = New-Case 'p02-guillemets-dollar'; W $d 'cfg.py' ("pass" + "word = 'Prod" + '${2026}' + "Soudure!'`n"); Expect 'P02 ${ entre guillemets simples (pas un gabarit) bloqué' $d 'artifact-dlp/hardcoded-credential'
+
+  # Contre-audit 2bf7c19 (P0.2) : appels dangereux écrits sur plusieurs lignes
+  $d = New-Case 'p02-iex-multi'; W $d 'setup.ps1' ("i" + "ex (`n  i" + "rm $dl`n)`n"); Expect 'P02 SAST iex( sur plusieurs lignes bloqué' $d 'artifact-sast/sast-dangerous-pattern'
+  $d = New-Case 'p02-iex-backtick'; W $d 'setup.ps1' ("Invoke-" + "Expression ``" + "`n  (Invoke-" + "RestMethod $dl)`n"); Expect 'P02 SAST Invoke-Expression avec continuation backtick bloqué' $d 'artifact-sast/sast-dangerous-pattern'
+  $d = New-Case 'p02-eval-multi'; W $d 'a.js' ("ev" + "al(`n  at" + "ob('Y29uc29sZS5sb2coMSk=')`n);`n"); Expect 'P02 SAST eval( atob sur plusieurs lignes bloqué' $d 'artifact-sast/sast-dangerous-pattern'
+  $d = New-Case 'p02-pyexec-multi'; W $d 'run.py' ("import urllib.request`nex" + "ec(`n    urllib.request.url" + "open('$dl').read()`n)`n"); Expect 'P02 SAST exec + urlopen Python sur plusieurs lignes bloqué' $d 'artifact-sast/sast-dangerous-pattern'
+  $d = New-Case 'p02-sast-multi-ok'; W $d 'tools.ps1' ("Invoke-WebRequest -Uri '$dl' ``" + "`n  -OutFile x.zip`nWrite-Output (`n  'i" + "ex et i" + "rm sont cités ici'`n)`n"); W $d 'run.py' ("ex" + "ec(code)`nimport url" + "lib.request`n"); Expect 'P02 témoin : appels multi-lignes inoffensifs acceptés' $d 'passed'
+
   # M-05 / M-06 : artefacts .zip hostiles (structure contrôlée avant tout scan de contenu)
   $z = Join-Path $root 'zips'
   New-HostileZip "$z\temoin.zip" @(@{ name = 'skill/SKILL.md'; text = "# Fictif`n" }, @{ name = 'skill/scripts/a.py'; text = "print('ok')`n" })
@@ -287,11 +321,16 @@ try {
   Expect 'M-06 artefact ni dossier ni .zip refusé' "$z\pas-un-zip.txt" 'artifact-layout/unsupported-artifact'
   [IO.File]::WriteAllBytes("$z\casse.zip", [byte[]](0x50, 0x4B, 3, 4, 1, 2, 3))
   Expect 'M-06 artefact .zip illisible refusé' "$z\casse.zip" 'artifact-layout/unscannable-archive'
-  New-HostileZip "$z\bombe.zip" @(@{ name = 'skill/zeros.bin'; zeros = 525336576 })
-  Expect 'M-06 bombe ZIP (> 500 Mio décompressés) refusée' "$z\bombe.zip" 'artifact-layout/archive-too-large'
-  $many = foreach ($i in 1..10001) { @{ name = "skill/f$i.txt"; text = 'x' } }
-  New-HostileZip "$z\entrees.zip" $many
-  Expect 'M-06 plus de 10 000 entrées refusées' "$z\entrees.zip" 'artifact-layout/archive-too-large'
+  # Fixtures lourdes construites seulement si leur cas est joué (filtre -Only de la boucle de dev).
+  if (Want 'M-06 bombe ZIP (> 500 Mio décompressés) refusée') {
+    New-HostileZip "$z\bombe.zip" @(@{ name = 'skill/zeros.bin'; zeros = 525336576 })
+    Expect 'M-06 bombe ZIP (> 500 Mio décompressés) refusée' "$z\bombe.zip" 'artifact-layout/archive-too-large'
+  }
+  if (Want 'M-06 plus de 10 000 entrées refusées') {
+    $many = foreach ($i in 1..10001) { @{ name = "skill/f$i.txt"; text = 'x' } }
+    New-HostileZip "$z\entrees.zip" $many
+    Expect 'M-06 plus de 10 000 entrées refusées' "$z\entrees.zip" 'artifact-layout/archive-too-large'
+  }
   New-HostileZip "$z\dlp.zip" @(@{ name = 'skill/notes.md'; text = "Voir $userPath`n" })
   Expect 'M-06 chemin privé dans un artefact .zip' "$z\dlp.zip" 'artifact-dlp/dlp-private-path'
 
@@ -304,10 +343,10 @@ try {
   Expect 'M-05 traversée dans une archive renommée d''un dossier' $d 'artifact-layout/unsafe-entry'
   $d = New-Case 'm05-profondeur'; [IO.File]::WriteAllBytes((Join-Path $d 'lot.zip'), $lvl)
   Expect 'M-05 imbrication trop profonde dans un dossier' $d 'artifact-layout/archive-too-deep'
-  $d = New-Case 'm05-bombe'; New-HostileZip (Join-Path $d 'lot.zip') @(@{ name = 'zeros.bin'; zeros = 525336576 })
+  if (Want 'M-05 bombe ZIP dans un dossier') { $d = New-Case 'm05-bombe'; New-HostileZip (Join-Path $d 'lot.zip') @(@{ name = 'zeros.bin'; zeros = 525336576 }) }
   Expect 'M-05 bombe ZIP dans un dossier' $d 'artifact-layout/archive-too-large'
 
-  $d = New-Case 'gros-texte'; $sb = New-Object Text.StringBuilder; [void]$sb.Append(('x' * 100 + "`n") * 105000); [IO.File]::WriteAllText((Join-Path $d 'journal.log'), $sb.ToString()); Expect 'CA-05 fichier texte > 10 Mo refusé' $d 'artifact-dlp/unscanned-text-file'
+  if (Want 'CA-05 fichier texte > 10 Mo refusé') { $d = New-Case 'gros-texte'; $sb = New-Object Text.StringBuilder; [void]$sb.Append(('x' * 100 + "`n") * 105000); [IO.File]::WriteAllText((Join-Path $d 'journal.log'), $sb.ToString()); Expect 'CA-05 fichier texte > 10 Mo refusé' $d 'artifact-dlp/unscanned-text-file' }
 
   # v1.2 : options -CheckDependencies (OSV opt-in) et -CheckTestDiff (anti-sabotage tests)
   $savedPath = $env:PATH
@@ -331,7 +370,10 @@ try {
     Check 'v1.2 -CheckDependencies bloquant' ($res.obj.status -eq 'blocked' -and $res.obj.stage -eq 'dependencies' -and $res.obj.reason -eq 'dependency-findings' -and -not $res.out.Contains('CANARY_TEST_OSV_SECRET')) "$($res.out)"
   } finally { $env:PATH = $savedPath }
 
-  if (Get-Command node -CommandType Application -ErrorAction SilentlyContinue) {
+  # Contre-audit 2bf7c19 : sans node, les cas -CheckTestDiff ne sont plus sautés en silence, la suite échoue.
+  $hasNode = [bool](Get-Command node -CommandType Application -ErrorAction SilentlyContinue)
+  Check 'node présent pour les cas -CheckTestDiff' $hasNode 'node introuvable : les cas -CheckTestDiff ne peuvent pas tourner'
+  if ($hasNode) {
     $rDiff = New-Repo 'git-test-diff'
     W $rDiff 'tests/sample.test.mjs' "test('CANARY_TEST_case', () => {`n  assert.equal(actual, 42);`n});`n"
     git -C $rDiff add -A; git -C $rDiff commit -q -m 'CANARY_TEST baseline'
@@ -344,9 +386,106 @@ try {
     W $rDiff 'tests/sample.test.mjs' "test('CANARY_TEST_case', () => {`n  assert.equal(`n    actual, 42);`n  assert.ok(actual);`n});`n"
     $res = Invoke-Scan @('-ArtifactPath', $cPropre, '-GitRoot', $rDiff, '-Fast', '-CheckTestDiff')
     Check 'v1.2 -CheckTestDiff accepte ajout d''assertion et reformatage' ($res.obj.status -eq 'passed' -and $res.obj.testDiff -eq 'checked') "$($res.out)"
+
+    # P02 -TestDiffBase : un .skip déjà commité n'est vu qu'en comparant à la base demandée
+    if (Want 'P02 -TestDiffBase') {
+      $rBase = New-Repo 'git-test-diff-base'
+      W $rBase 'tests/sample.test.mjs' "test('CANARY_TEST_case', () => {`n  assert.equal(actual, 42);`n});`n"
+      git -C $rBase add -A; git -C $rBase commit -q -m 'CANARY_TEST baseline'
+      W $rBase 'tests/sample.test.mjs' "test.skip('CANARY_TEST_case', () => {`n  assert.equal(actual, 42);`n});`n"
+      git -C $rBase add -A; git -C $rBase commit -q -m 'CANARY_TEST skip'
+      Expect 'P02 -TestDiffBase témoin : sans base, le .skip commité échappe au diff de travail' $cPropre 'passed' $rBase @('-Fast', '-CheckTestDiff')
+      Expect 'P02 -TestDiffBase HEAD~1 voit le .skip commité' $cPropre 'test-diff/test-disabled' $rBase @('-Fast', '-CheckTestDiff', '-TestDiffBase', 'HEAD~1')
+      Expect 'P02 -TestDiffBase sans -CheckTestDiff refusé' $cPropre 'test-diff-setup/invalid-test-diff-base' $rBase @('-Fast', '-TestDiffBase', 'HEAD~1')
+      Expect 'P02 -TestDiffBase invalide refusé' $cPropre 'test-diff-setup/invalid-test-diff-base' $rBase @('-Fast', '-CheckTestDiff', '-TestDiffBase', 'HEAD:x')
+    }
+  }
+
+  # P02 -HistoryAllowlistPath : seule l'empreinte exacte d'une valeur exempte l'historique, en mode complet
+  if (Want 'P02 -HistoryAllowlistPath') {
+    $rAllow = New-Repo 'git-allow'; W $rAllow 'c.md' "Tél. $phone`n"; git -C $rAllow add -A; git -C $rAllow commit -q -m 'a'; git -C $rAllow rm -q c.md; W $rAllow 'a.txt' "x`n"; git -C $rAllow add -A; git -C $rAllow commit -q -m 'b'
+    $cAllow = New-Candidate $rAllow
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $fp = -join ($sha.ComputeHash($utf8.GetBytes($phone)) | ForEach-Object { $_.ToString('x2') }); $sha.Dispose()
+    $allowDir = Join-Path $root 'allow-hors-depot'; New-Item -ItemType Directory $allowDir | Out-Null
+    $allowOk = Join-Path $allowDir 'ok.txt'; [IO.File]::WriteAllText($allowOk, "# CANARY_TEST_`n$fp`n", $utf8)
+    $allowOther = Join-Path $allowDir 'autre.txt'; [IO.File]::WriteAllText($allowOther, ('0' * 64) + "`n", $utf8)
+    $allowBad = Join-Path $allowDir 'invalide.txt'; [IO.File]::WriteAllText($allowBad, "$phone`n", $utf8)
+    $allowIn = Join-Path $rAllow 'allow.txt'; [IO.File]::WriteAllText($allowIn, "$fp`n", $utf8)
+    Expect 'P02 -HistoryAllowlistPath empreinte exacte : historique accepté' $cAllow 'passed' $rAllow @('-HistoryAllowlistPath', $allowOk)
+    Expect 'P02 -HistoryAllowlistPath autre empreinte : historique bloqué' $cAllow 'git-dlp/dlp-pii' $rAllow @('-HistoryAllowlistPath', $allowOther)
+    Expect 'P02 -HistoryAllowlistPath valeur en clair refusée' $cAllow 'history-allowlist-setup/invalid-history-allowlist' $rAllow @('-HistoryAllowlistPath', $allowBad)
+    Expect 'P02 -HistoryAllowlistPath dans le dépôt refusée' $cAllow 'history-allowlist-setup/invalid-history-allowlist' $rAllow @('-HistoryAllowlistPath', $allowIn)
+    Expect 'P02 -HistoryAllowlistPath avec -Fast refusée' $cAllow 'history-allowlist-setup/invalid-history-allowlist' $rAllow @('-Fast', '-HistoryAllowlistPath', $allowOk)
+  }
+
+  # P02 -PrivateTermsPath : termes privés propres au projet, fichier rangé hors de l'artefact
+  if (Want 'P02 -PrivateTermsPath') {
+    $term = 'CANARY_TEST_Zorglub' + '-Interne'
+    $d = New-Case 'p02-terme'; W $d 'notes.md' "Projet $term en cours`n"
+    $termsDir = Join-Path $root 'termes-hors-artefact'; New-Item -ItemType Directory $termsDir | Out-Null
+    $termsOk = Join-Path $termsDir 'termes.txt'; [IO.File]::WriteAllText($termsOk, "# termes privés`n$term`n", $utf8)
+    $termsShort = Join-Path $termsDir 'court.txt'; [IO.File]::WriteAllText($termsShort, "ab`n", $utf8)
+    W $d 'termes.txt' "$term`n"
+    Expect 'P02 -PrivateTermsPath terme privé bloqué' $d 'artifact-dlp/dlp-private-term' '' @('-PrivateTermsPath', $termsOk)
+    Expect 'P02 -PrivateTermsPath fichier dans l''artefact refusé' $d 'private-terms-setup/invalid-private-terms' '' @('-PrivateTermsPath', (Join-Path $d 'termes.txt'))
+    Expect 'P02 -PrivateTermsPath terme de moins de 3 caractères refusé' $d 'private-terms-setup/invalid-private-terms' '' @('-PrivateTermsPath', $termsShort)
+    Expect 'P02 -PrivateTermsPath témoin : terme absent accepté' (New-Case 'p02-terme-absent') 'passed' '' @('-PrivateTermsPath', $termsOk)
+  }
+
+  # P02 -AllowedBinarySha256 : seule l'empreinte exacte d'un binaire relu l'autorise
+  if (Want 'P02 -AllowedBinarySha256') {
+    $png = [byte[]](0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 13, 0, 1, 2, 3)
+    $d = New-Case 'p02-binaire'; [IO.File]::WriteAllBytes((Join-Path $d 'image.png'), $png)
+    $sha = [Security.Cryptography.SHA256]::Create(); $pngHash = [BitConverter]::ToString($sha.ComputeHash($png)).Replace('-', ''); $sha.Dispose()
+    Expect 'P02 -AllowedBinarySha256 empreinte exacte acceptée' $d 'passed' '' @('-AllowedBinarySha256', $pngHash)
+    Expect 'P02 -AllowedBinarySha256 autre empreinte bloquée' $d 'artifact-dlp/unscannable-content' '' @('-AllowedBinarySha256', ('A' * 64))
+  }
+
+  # P02 -CheckGitleaks : en -Fast, l'historique Git n'est lu par Gitleaks que sur demande
+  if (Want 'P02 -CheckGitleaks') {
+    $rLeak = New-Repo 'git-leak'; W $rLeak 'cfg.txt' "TOKEN=$token`n"; git -C $rLeak add -A; git -C $rLeak commit -q -m 'a'; W $rLeak 'cfg.txt' "TOKEN=`n"; git -C $rLeak add -A; git -C $rLeak commit -q -m 'b'
+    $cLeak = New-Candidate $rLeak
+    Expect 'P02 -CheckGitleaks témoin : -Fast seul ne lit pas l''historique' $cLeak 'passed' $rLeak @('-Fast')
+    Expect 'P02 -CheckGitleaks clé effacée mais restée dans l''historique bloquée' $cLeak 'gitleaks/gitleaks-findings' $rLeak @('-Fast', '-CheckGitleaks')
+    $res = Invoke-Scan @('-ArtifactPath', $cPropre, '-Fast', '-GitRoot', $r, '-CheckGitleaks')
+    Check 'P02 -CheckGitleaks historique propre : checked' ($res.obj.status -eq 'passed' -and $res.obj.gitleaks -eq 'checked') "$($res.out)"
+    Expect 'P02 -CheckGitleaks sans source sur un .zip refusé' "$z\temoin.zip" 'gitleaks/gitleaks-source-required' '' @('-CheckGitleaks')
+  }
+
+  # P02 attribution : aucun message de commit ne crédite un assistant (mode complet)
+  if (Want 'P02 attribution') {
+    $coTrailer = 'Co-Authored' + '-By: Cl' + 'aude <noreply' + '@' + 'example.test>'
+    $genPhrase = 'Gener' + 'ated with Cl' + 'aude Code'
+    $rAttr = New-Repo 'git-attr-trailer'; W $rAttr 'a.txt' "x`n"; git -C $rAttr add -A; git -C $rAttr commit -q -m 'a' -m $coTrailer
+    Expect 'P02 attribution : trailer Co-Authored-By d''un assistant bloqué' (New-Candidate $rAttr) 'git-attribution/git-assistant-attribution' $rAttr
+    $rAttr = New-Repo 'git-attr-phrase'; W $rAttr 'a.txt' "x`n"; git -C $rAttr add -A; git -C $rAttr commit -q -m "feat: a`n`n$genPhrase"
+    Expect 'P02 attribution : phrase de génération bloquée' (New-Candidate $rAttr) 'git-attribution/git-assistant-attribution' $rAttr
+    $rAttr = New-Repo 'git-attr-tag'; W $rAttr 'a.txt' "x`n"; git -C $rAttr add -A; git -C $rAttr commit -q -m 'a'; git -C $rAttr tag -a v1 -m $genPhrase
+    Expect 'P02 attribution : message de tag annoté bloqué' (New-Candidate $rAttr) 'git-attribution/git-assistant-attribution' $rAttr
+    $rAttr = New-Repo 'git-attr-ok'; W $rAttr 'a.txt' "x`n"; git -C $rAttr add -A; git -C $rAttr commit -q -m ('docs: skill pour Cl' + 'aude Desktop, compatible avec Co' + 'dex')
+    Expect 'P02 attribution témoin : assistant cité comme outil accepté' (New-Candidate $rAttr) 'passed' $rAttr
+  }
+
+  # P02 code de sortie : le harnais rejette un JSON contredit par le code de sortie (sabotage du scanner)
+  if (Want 'P02 code de sortie') {
+    $sabDir = Join-Path $root 'scanner-sabote'; New-Item -ItemType Directory $sabDir | Out-Null
+    foreach ($f in Get-ChildItem -LiteralPath (Split-Path $scanner) -File) { Copy-Item -LiteralPath $f.FullName (Join-Path $sabDir $f.Name) }
+    $sabScanner = Join-Path $sabDir 'check-release.ps1'
+    $src = [IO.File]::ReadAllText($sabScanner)
+    if ($src -notmatch '(?m)^\s*exit 1\s*$') { throw 'sabotage impossible : exit 1 introuvable' }
+    [IO.File]::WriteAllText($sabScanner, ($src -replace '(?m)^(\s*)exit 1(\s*)$', '${1}exit 0${2}'), $utf8)
+    $realScanner = $scanner; $scanner = $sabScanner
+    try {
+      $d = New-Case 'p02-exit'; W $d 'cfg.py' ("pass" + "word = '$pw'`n")
+      $res = Invoke-Scan @('-ArtifactPath', $d, '-Fast')
+      Check 'P02 code de sortie : blocked avec exit 0 rejeté par le harnais' ($null -eq $res.obj -and $res.code -eq 0) "$($res.out)"
+    } finally { $scanner = $realScanner }
   }
 } finally {
   Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue
 }
 Write-Output "RÉSULTAT : $($count - $failures)/$count conformes"
+# Une sélection vide (filtre -Only qui ne correspond à aucun cas) ne prouve rien : elle échoue.
+if ($count -eq 0) { Write-Output 'ÉCHEC : aucun cas joué (sélection vide)'; exit 1 }
 if ($failures) { exit 1 }

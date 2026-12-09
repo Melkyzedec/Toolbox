@@ -27,8 +27,8 @@ function git(repo, args) {
   assert.equal(res.status, 0, `git ${args.join(' ')} failed: ${res.stderr}`);
 }
 
-function runCheck(repo) {
-  return spawnSync(process.execPath, [CHECK_SCRIPT, repo], {
+function runCheck(repo, extra = []) {
+  return spawnSync(process.execPath, [CHECK_SCRIPT, repo, ...extra], {
     encoding: 'utf8',
     windowsHide: true,
   }).status;
@@ -110,5 +110,36 @@ test('blocks removed or weakened assertions in both staged index and working tre
     git(repo, ['add', 'tests/sample.test.mjs']);
     fs.writeFileSync(jsPath, "test('CANARY_TEST_case', () => {\n  assert.equal(actual, actual);\n});\n", 'utf8');
     assert.equal(runCheck(repo), 2, 'weakened assertion must be blocked');
+  });
+});
+
+// Contre-audit 2bf7c19 (constat 11) : chemins CLI sans test.
+test('P13 --base sees a skip already committed on the branch; an invalid base is unavailable', () => {
+  withTempRepo((repo) => {
+    const jsPath = path.join(repo, 'tests', 'sample.test.mjs');
+    fs.writeFileSync(jsPath, "test.skip('CANARY_TEST_case', () => {\n  assert.equal(actual, 42);\n});\n", 'utf8');
+    git(repo, ['commit', '-q', '-am', 'CANARY_TEST skip']);
+    assert.equal(runCheck(repo), 0, 'without --base, a committed skip is outside the working diff');
+    assert.equal(runCheck(repo, ['--base', 'HEAD~1']), 1, '--base HEAD~1 must see the committed skip');
+    assert.equal(runCheck(repo, ['--base', 'CANARY_TEST_no_such_ref']), 3, 'unknown base: unavailable');
+    assert.equal(runCheck(repo, ['--base', '-x']), 3, 'option-like base: unavailable');
+    assert.equal(runCheck(repo, ['--base']), 3, 'missing base: unavailable');
+  });
+});
+
+test('P13 untracked test files are checked; untracked fixtures may hold no assertion', () => {
+  withTempRepo((repo) => {
+    const write = (rel, text) => {
+      fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
+      fs.writeFileSync(path.join(repo, rel), text, 'utf8');
+    };
+    write('tests/fixtures/CANARY_TEST_data.mjs', 'export const value = 1;\n');
+    assert.equal(runCheck(repo), 0, 'untracked fixture without assertion is accepted');
+    write('tests/new.test.mjs', "test('CANARY_TEST_new', () => {\n  const value = 1;\n});\n");
+    assert.equal(runCheck(repo), 2, 'untracked test without assertion is blocked');
+    write('tests/new.test.mjs', "test.skip('CANARY_TEST_new', () => {\n  assert.equal(value, 1);\n});\n");
+    assert.equal(runCheck(repo), 1, 'untracked skipped test is blocked');
+    write('tests/new.test.mjs', "test('CANARY_TEST_new', () => {\n  assert.equal(value, 1);\n});\n");
+    assert.equal(runCheck(repo), 0, 'untracked test with an assertion is accepted');
   });
 });

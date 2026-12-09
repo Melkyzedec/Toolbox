@@ -35,10 +35,13 @@ $PrivateUncShareRegex = '(?i)(?<![\\\w])\\\\(?!(?:localhost|127\.0\.0\.1|wsl\$|w
 # A credential written as a literal value: `password = '...'`, "api_key": "...", and in configuration files
 # (YAML, INI, .npmrc, .pypirc...) also an unquoted `secret: value`. Placeholders and environment lookups pass.
 $CredentialKeyPattern = '[\w.-]*(?:pass' + 'word|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|_auth)'
-$HardcodedQuotedRegex = '(?i)(?<![\w])["'']?' + $CredentialKeyPattern + '["'']?\s*[:=]\s*["''](?<v>[^"''\s]{6,})["'']'
+# Quoted with ', " or a backtick (JS template, shell); the value may hold spaces (see Assert-NoHardcodedCredential).
+$HardcodedQuotedRegex = '(?i)(?<![\w])["''`]?' + $CredentialKeyPattern + '["''`]?\s*[:=]\s*(?<q>["''`])(?<v>(?:(?!\k<q>)[^\r\n]){6,})\k<q>'
 $HardcodedBareRegex = '(?i)(?<![\w])' + $CredentialKeyPattern + '\s*[:=]\s*(?<v>[^\s"''#;,]{6,})\s*$'
 $ConfigFileNameRegex = '(?i)(?:\.(?:ya?ml|ini|cfg|conf|toml|properties|env)$|^\.(?:npmrc|pypirc|netrc)$)'
-$CredentialPlaceholderRegex = '^(?:\$\{|\$\(|\{\{|<|%|\$[A-Z_]|os\.|process\.env|env\(|getenv|changeme|change_me|x{3,}|\*{3,}|example|exemple|placeholder|your[_-]|votre|dummy|fake|redacted|null|none|true|false|undefined)'
+# Templates and lookups are recognised by their start; placeholder words only as the whole value, so that
+# "trueProdSecret99" or "exampleProdSecret99" is not mistaken for a placeholder.
+$CredentialPlaceholderRegex = '^(?:\$\{|\$\(|\{\{|<|%|\$[A-Z_]|os\.|process\.env|env\(|getenv|your[_-]|votre[_-])|^(?:changeme|change_me|x{3,}|\*{3,}|example|exemple|placeholder|dummy|fake|redacted|null|none|true|false|undefined)$'
 $PhoneFrRegex ='(?<![\d+])(?:\+33\s?[67]|0[67])(?:[\s.-]?\d{2}){4}(?!\d)'
 
 # Well-known credential shapes, also checked by the DLP stage so that a key hidden where gitleaks does not
@@ -268,8 +271,13 @@ function Assert-NoHardcodedCredential {
     if ($Name -and $Name -match $ConfigFileNameRegex) { $patterns += $HardcodedBareRegex }
     foreach ($re in $patterns) {
         foreach ($m in [regex]::Matches($Line, $re)) {
-            $value = $m.Groups['v'].Value
+            $value = $m.Groups['v'].Value.Trim()
             if (!$value -or $value -imatch $CredentialPlaceholderRegex -or $value -imatch 'CANARY_TEST_') { continue }
+            # A JavaScript template literal that interpolates ${...} is computed at run time, not hardcoded.
+            if ($m.Groups['q'].Value -eq '`' -and $value.Contains('${')) { continue }
+            # A value with spaces is prose (UI label, message) unless it is short (3 words at most) and holds
+            # a digit or a symbol, like a passphrase.
+            if ($value -match '\s' -and ((($value -split '\s+').Count -gt 3) -or $value -notmatch '[^\p{L}\s]')) { continue }
             if (($value.ToCharArray() | Select-Object -Unique).Count -le 2) { continue }
             throw 'hardcoded-credential'
         }
@@ -402,20 +410,26 @@ function Invoke-SastCheckOnText {
         # Scanner fixtures may hold a dangerous pattern only under tests/fixtures/ and only on a line that
         # carries the CANARY_TEST_ marker. Everywhere else the marker exempts nothing.
         $isFixture = $RelativePath.Replace('\', '/') -imatch '^tests/fixtures/'
+        # A call split over several lines ("iex (" then "irm ...)") is checked as one logical line: a line
+        # ending with an opening bracket, a comma, a pipe, a backtick or a backslash continues on the next one.
+        $pending = ''
         foreach ($line in ($Text -split "\r?\n")) {
-            if (!$line) { continue }
-            if ($isFixture -and $line -imatch 'CANARY_TEST_') { continue }
-            if ($line -match $SastIexRegex -or
-                $line -match $SastCurlPipeRegex -or
-                $line -match $SastEvalAtobRegex -or
-                $line -match $SastFuncCtorRegex -or
-                $line -match $SastChildExecB64Regex -or
-                $line -match $SastDownloadExecRegex -or
-                $line -match $SastScriptblockRegex -or
-                $line -match $SastPyExecRegex -or
-                $line -match $SastEncodedCmdRegex) {
+            if (!$line.Trim()) { continue }
+            if ($isFixture -and $line -imatch 'CANARY_TEST_') { $pending = ''; continue }
+            $logical = if ($pending) { $pending + ' ' + $line.Trim() } else { $line }
+            if ($logical -match $SastIexRegex -or
+                $logical -match $SastCurlPipeRegex -or
+                $logical -match $SastEvalAtobRegex -or
+                $logical -match $SastFuncCtorRegex -or
+                $logical -match $SastChildExecB64Regex -or
+                $logical -match $SastDownloadExecRegex -or
+                $logical -match $SastScriptblockRegex -or
+                $logical -match $SastPyExecRegex -or
+                $logical -match $SastEncodedCmdRegex) {
                 throw 'sast-dangerous-pattern'
             }
+            # A continuation backtick or backslash is dropped so that the joined call reads as one expression.
+            $pending = if ($line -match '[(\[,|`\\]\s*$' -and $logical.Length -lt 2000) { $logical -replace '[`\\]\s*$', '' } else { '' }
         }
     }
 }

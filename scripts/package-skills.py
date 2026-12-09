@@ -61,8 +61,8 @@ def atomic_write_bytes(dest: Path, data: bytes) -> None:
 
 
 def is_excluded(rel_path: Path) -> bool:
-    rel_posix = rel_path.as_posix()
-    if rel_posix == "agents/openai.yaml":
+    # agents/ holds agent-specific metadata (openai.yaml, ...), never part of a Claude Desktop package.
+    if rel_path.parts and rel_path.parts[0] == "agents":
         return True
     if any(part in EXCLUDED_DIRS for part in rel_path.parts):
         return True
@@ -74,6 +74,9 @@ def is_excluded(rel_path: Path) -> bool:
 
 def is_private(rel_path: Path) -> bool:
     if any(part.lower() in PRIVATE_DIR_NAMES for part in rel_path.parts):
+        return True
+    # Raw client data folder (same rule as the garde-secrets hook).
+    if any("00-brut-client" in part.lower() for part in rel_path.parts):
         return True
     if PRIVATE_PATH_RE.search(rel_path.as_posix()):
         return True
