@@ -1070,6 +1070,8 @@ class TestKanbanTasks(unittest.TestCase):
             nonce2_m = re.search(r"script-src[^;]*'nonce-([A-Za-z0-9_-]+)'", hdrs2.get("content-security-policy", ""))
             self.assertIsNotNone(nonce2_m, "la seconde page doit aussi annoncer un nonce")
             self.assertNotEqual(nonce_m.group(1), nonce2_m.group(1), "le nonce doit changer à chaque réponse")
+            self.assertNotEqual(hdrs.get("content-security-policy"), hdrs2.get("content-security-policy"),
+                                "le nonce doit changer à chaque réponse")
             # Le fichier statique sur disque ne porte ni nonce ni jeton
             disk_html = (self.board_dir / "kanban.html").read_text(encoding="utf-8")
             self.assertNotIn("nonce=", disk_html)
@@ -1524,8 +1526,8 @@ class TestKanbanPageScripts(unittest.TestCase):
 
     def setUp(self) -> None:
         self.node = shutil.which("node")
-        if not self.node:
-            self.skipTest("SKIP explicite : node introuvable, le JS de la page ne peut pas être vérifié")
+        # Pas de saut silencieux : sans node, le JS de la page n'est pas vérifié et la suite doit échouer.
+        self.assertIsNotNone(self.node, "node introuvable : le JS de la page ne peut pas être vérifié")
         self._tmp = tempfile.TemporaryDirectory(prefix="canary_kanban_js_")
         self.board_dir = Path(self._tmp.name) / "kanban"
         self.assertEqual(run_cli(self.board_dir, ["init", "--title", "CANARY_TEST_JS"]).returncode, 0)
