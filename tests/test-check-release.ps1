@@ -455,7 +455,7 @@ try {
 
   # P02 attribution : aucun message de commit ne crédite un assistant (mode complet)
   if (Want 'P02 attribution') {
-    $coTrailer = 'Co-Authored' + '-By: Cl' + 'aude <noreply' + '@' + 'anthropic.com>'
+    $coTrailer = 'Co-Authored' + '-By: Cl' + 'aude <noreply' + '@' + 'example.test>'
     $genPhrase = 'Gener' + 'ated with Cl' + 'aude Code'
     $rAttr = New-Repo 'git-attr-trailer'; W $rAttr 'a.txt' "x`n"; git -C $rAttr add -A; git -C $rAttr commit -q -m 'a' -m $coTrailer
     Expect 'P02 attribution : trailer Co-Authored-By d''un assistant bloqué' (New-Candidate $rAttr) 'git-attribution/git-assistant-attribution' $rAttr
@@ -486,4 +486,6 @@ try {
   Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue
 }
 Write-Output "RÉSULTAT : $($count - $failures)/$count conformes"
+# Une sélection vide (filtre -Only qui ne correspond à aucun cas) ne prouve rien : elle échoue.
+if ($count -eq 0) { Write-Output 'ÉCHEC : aucun cas joué (sélection vide)'; exit 1 }
 if ($failures) { exit 1 }
