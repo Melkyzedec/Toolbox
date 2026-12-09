@@ -53,7 +53,7 @@ Toutes les commandes acceptent `--dir <dossier-tableau>` et `--json`.
 - **Lancement non bloquant :** démarre `serve` **toujours en arrière-plan / tâche de fond** (jamais bloquant au premier plan) :
   `python3 -B "<dossier-skill>/scripts/kanban.py" --dir <dossier-tableau> serve --port 8765` (ou `python -B` sous Windows).
   Si le port `8765` est déjà occupé, le script bascule automatiquement sur le prochain port libre (sauf avec `--strict-port`).
-- **URL & ouverture :** lis la ligne `Serveur Kanban interactif prêt sur http://127.0.0.1:<port>/kanban.html`, transmets le lien à l'utilisateur ou ouvre-le dans le navigateur intégré s'il existe. Pour un lancement manuel par un humain, `--open` ouvre le navigateur par défaut.
+- **URL & ouverture :** lis la ligne `Serveur Kanban interactif prêt sur http://127.0.0.1:<port>/kanban.html?token=<jeton>`, transmets le lien complet (sans le jeton, la page répond `401`) à l'utilisateur ou ouvre-le dans le navigateur intégré s'il existe. Pour un lancement manuel par un humain, `--open` ouvre le navigateur par défaut.
 - **Repli sans shell local persistant (ex. Claude Desktop) :** exécute `render` pour générer `kanban.html` (autonome en lecture seule) et `KANBAN.md`, puis indique la commande locale `serve --open`.
 
 ## 6. Références
