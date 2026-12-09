@@ -276,6 +276,10 @@ try {
   $d = New-Case 'p02-backtick-espace'; W $d 'db.js' ("const db" + "Password = ``$pwSpace``;`n"); Expect 'P02 secret avec espace entre backticks bloqué' $d 'artifact-dlp/hardcoded-credential'
   $d = New-Case 'p02-temoins'; W $d 'i18n.json' ("{ `"pass" + "word`": `"Mot de passe`", `"tok" + "en`": `"Jeton d'accès oublié ?`" }`n"); W $d 'cfg.py' ("pass" + "word = 'example'`ntoken = 'true'`napi_key = 'your_api_key_here'`nsecret = ``" + '${SECRET}' + "```n"); W $d 'auth.js' ("const tok" + "en = ``" + '${process.env.TOKEN}' + "``;`n")
   Expect 'P02 témoin : libellés i18n, mots fictifs entiers et gabarits acceptés' $d 'passed'
+  # Une valeur entre backticks qui interpole ${...} au milieu est calculée à l'exécution, pas écrite en dur.
+  $d = New-Case 'p02-backtick-gabarit'; W $d 'f15.test.mjs' ("const dummySec" + "ret = ``f15-" + '${randomBytes(16).toString(''hex'')}' + "``;`n")
+  Expect 'P02 témoin : gabarit JavaScript interpolé au milieu accepté' $d 'passed'
+  $d = New-Case 'p02-guillemets-dollar'; W $d 'cfg.py' ("pass" + "word = 'Prod" + '${2026}' + "Soudure!'`n"); Expect 'P02 ${ entre guillemets simples (pas un gabarit) bloqué' $d 'artifact-dlp/hardcoded-credential'
 
   # Contre-audit 2bf7c19 (P0.2) : appels dangereux écrits sur plusieurs lignes
   $d = New-Case 'p02-iex-multi'; W $d 'setup.ps1' ("i" + "ex (`n  i" + "rm $dl`n)`n"); Expect 'P02 SAST iex( sur plusieurs lignes bloqué' $d 'artifact-sast/sast-dangerous-pattern'

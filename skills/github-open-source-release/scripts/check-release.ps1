@@ -273,6 +273,8 @@ function Assert-NoHardcodedCredential {
         foreach ($m in [regex]::Matches($Line, $re)) {
             $value = $m.Groups['v'].Value.Trim()
             if (!$value -or $value -imatch $CredentialPlaceholderRegex -or $value -imatch 'CANARY_TEST_') { continue }
+            # A JavaScript template literal that interpolates ${...} is computed at run time, not hardcoded.
+            if ($m.Groups['q'].Value -eq '`' -and $value.Contains('${')) { continue }
             # A value with spaces is prose (UI label, message) unless it is short (3 words at most) and holds
             # a digit or a symbol, like a passphrase.
             if ($value -match '\s' -and ((($value -split '\s+').Count -gt 3) -or $value -notmatch '[^\p{L}\s]')) { continue }
