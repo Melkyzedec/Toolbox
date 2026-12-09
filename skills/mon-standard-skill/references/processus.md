@@ -46,7 +46,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    GATE["check-release.ps1 -Fast (pwsh ou powershell)\nskill github-open-source-release requise\nLayout + DLP + SAST + Gitleaks\n-> status: passed (sinon non execute / a corriger)"]
+    GATE["check-release.ps1 -Fast (pwsh ou powershell)\nrequise pour publier (github-open-source-release) ;\nusage perso : controles locaux, porte notee non lancee\nLayout + DLP + SAST + Gitleaks\n-> status: passed (sinon non execute / a corriger)"]
     QV["Validateur Codex (quick_validate.py)\n(si Codex dans le perimetre)\n-> Skill is valid!"]
     HASH["Controle Parite & Proprete\n• Memes SHA-256 sur les cibles actives\n• UTF-8 sans BOM · LF\n• 0 __pycache__ / .pyc / README.md"]
     ISO["Isolation Stricte\n• agents/openai.yaml dans Codex seul\n• .zip POSIX sans agents/ (si genere)"]
