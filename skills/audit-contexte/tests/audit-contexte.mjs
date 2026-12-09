@@ -964,6 +964,55 @@ try {
     assert.equal(sents[0].line, 6, 'Le numero de ligne doit tenir compte du frontmatter YAML');
     assert.equal(sents[1].line, 10);
   });
+
+  // Contre-audit 2bf7c19 (constats 28 et 29).
+  await runTest('P2 : un JSON de configuration invalide est signalé illisible, jamais lu comme vide', async () => {
+    const { runContextAudit, formatAuditMarkdown } = await import(pathToFileURL(SCRIPT_PATH).href);
+    const base = path.join(tmpDir, 'CANARY_TEST_json');
+    const home = path.join(base, 'home');
+    const ws = path.join(base, 'workspace');
+    fs.mkdirSync(ws, { recursive: true });
+    const marker = 'CANARY_TEST_json_prive';
+    writeText(path.join(home, '.claude', 'settings.json'), `{ "hooks": ${marker}`);
+    const report = runContextAudit({ home, workspace: ws });
+    const finding = report.findings.find(f => f.code === 'json-unreadable');
+    assert.ok(finding, 'un JSON invalide doit produire un constat json-unreadable');
+    assert.equal(finding.severity, 'HIGH');
+    assert.match(finding.message, /settings\.json/);
+    assert.match(formatAuditMarkdown(report), /JSON illisible/);
+    assert.ok(!JSON.stringify(report).includes(marker));
+    writeText(path.join(home, '.claude', 'settings.json'), '{}');
+    assert.ok(!runContextAudit({ home, workspace: ws }).findings.some(f => f.code === 'json-unreadable'), 'témoin : JSON valide');
+  });
+
+  await runTest('P2 : credentials.json, clés SSH et secrets.* ne sont jamais lus', async () => {
+    const { runContextAudit } = await import(pathToFileURL(SCRIPT_PATH).href);
+    const base = path.join(tmpDir, 'CANARY_TEST_secrets');
+    const home = path.join(base, 'home');
+    const ws = path.join(base, 'workspace');
+    fs.mkdirSync(home, { recursive: true });
+    const rule = path.join(ws, 'CLAUDE.md');
+    const marker = 'CANARY_TEST_secret_prive';
+    const targets = ['credentials.json', 'id_rsa', 'id_ed25519', 'secrets.yaml', 'secrets.json', 'service-account-CANARY.json',
+      '.git-credentials', '.netrc', '.pgpass'].map(name => path.join(ws, name));
+    for (const file of [rule, ...targets]) writeText(file, marker);
+    const realpath = fs.realpathSync.native;
+    let target;
+    const resolution = mock.method(fs.realpathSync, 'native', (p) => realpath(p === rule ? target : p));
+    const reads = mock.method(fs, 'readFileSync');
+    try {
+      for (target of targets) {
+        reads.mock.resetCalls();
+        const report = runContextAudit({ home, workspace: ws });
+        assert.ok(!reads.mock.calls.some(({ arguments: [p] }) => p === target), `${path.basename(target)} lu`);
+        assert.ok(report.findings.some(f => f.code === 'read-path-denied'), `${path.basename(target)} non refusé`);
+        assert.ok(!JSON.stringify(report).includes(marker));
+      }
+    } finally {
+      reads.mock.restore();
+      resolution.mock.restore();
+    }
+  });
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
