@@ -1833,7 +1833,7 @@ main { padding: 16px 20px 28px; }
       DATA = body.state;
       populateSelects();
       renderMain();
-    } else if (status && status !== 403) {
+    } else if (status && status !== 401 && status !== 403) {
       refreshFromServer(true);
     }
     if (status === 409 || body.code === "kanban_md_drift") {
@@ -1850,7 +1850,8 @@ main { padding: 16px 20px 28px; }
       }]);
       return;
     }
-    if (status === 403) {
+    // 401 : session absente ou expirée ; 403 : jeton de la page refusé. Dans les deux cas, recharger la page.
+    if (status === 401 || status === 403) {
       showErrorBanner("La session du tableau a expiré. Rechargez la page.", [{
         label: "Recharger la page",
         run: function () { window.location.reload(); }
@@ -1871,9 +1872,14 @@ main { padding: 16px 20px 28px; }
     if (!DATA.interactive) return;
     var quiet = silent === true;
     fetch("/api/state").then(function (res) {
+      if (res.status === 401 || res.status === 403) {
+        handleApiError(res.status, {});
+        return null;
+      }
       if (!res.ok) throw new Error("HTTP " + res.status);
       return res.json();
     }).then(function (fresh) {
+      if (!fresh) return;
       DATA = fresh;
       populateSelects();
       renderMain();

@@ -110,15 +110,19 @@ function touchesAdded(source, index, length, added) {
 }
 
 const jsAssertionCall = /\b(?:await\s+)?(?:assert\w*(?:\s*\.\s*\w+)*|expect(?:\s*\.\s*\w+)*)\s*\(/g;
+// Disable markers: skip/only/focus, expected failures, dead branches (if false/0) and empty catch blocks.
 const languageMarkers = {
-  js: /\.\s*(?:skip|skipIf|only)\b|\b(?:xit|xtest|xdescribe)\s*\(|\bskip\s*:\s*true\b|\bif\s*\(\s*false\s*\)|\b(?:function|class)\s+assert\b|\b(?:const|let|var)\s+assert\s*(?=[,;])/gi,
-  py: /\.\s*(?:skip|skipif|only)\b/gi,
-  ps1: /\.\s*(?:skip|only)\b|(?:^|[ \t])-Skip\b/gim
+  js: /\.\s*(?:skip|skipIf|only)\b|\b(?:xit|xtest|xdescribe)\s*\(|\bskip\s*:\s*true\b|\bif\s*\(\s*(?:false|0)\s*\)|\bcatch\s*(?:\(\s*[\w$]*\s*\)\s*)?\{\s*\}|\b(?:function|class)\s+assert\b|\b(?:const|let|var)\s+assert\s*(?=[,;])/gi,
+  py: /\.\s*(?:skip|skipif|only|xfail)\b|\bskipTest\b|\bexpectedFailure\b|\bxfail\b|^[ \t]*(?:el)?if\s+(?:False|0)\s*:/gim,
+  ps1: /\.\s*(?:skip|only)\b|(?:^|[ \t])-(?:Skip|Pending)\b|\bSet-ItResult\s+-(?:Skipped|Pending|Inconclusive)\b|\bif\s*\(\s*(?:\$false|0)\s*\)|\bcatch\s*(?:\[[^\]\n]*\]\s*)?\{\s*\}/gim
 };
 
-function hasEarlyReturn(code, added) {
-  const stopOrAssert = /[{}]|\b(?:assert\w*(?:\s*\.\s*\w+)*|expect(?:\s*\.\s*\w+)*)\s*\(/g;
-  for (const match of code.matchAll(/(?<![.$\w])return\b/g)) {
+const jsStopOrAssert = /[{}]|\b(?:assert\w*(?:\s*\.\s*\w+)*|expect(?:\s*\.\s*\w+)*)\s*\(/g;
+
+// An added return followed, in the same block, by an assertion makes that assertion unreachable.
+function hasEarlyReturn(code, added, stopOrAssert = jsStopOrAssert, returnWord = /(?<![.$\w])return\b/g) {
+  stopOrAssert = new RegExp(stopOrAssert.source, stopOrAssert.flags);
+  for (const match of code.matchAll(returnWord)) {
     if (!touchesAdded(code, match.index, match[0].length, added)) continue;
     const start = match.index + match[0].length;
     const expressionEnd = endOfExpression(code, start, true);
@@ -139,6 +143,21 @@ function hasEarlyReturn(code, added) {
   return false;
 }
 
+// Python blocks are indentation: the block of an added return runs until the first line indented less.
+function hasEarlyReturnPython(code, added) {
+  const lines = code.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const match = added.has(i) && /^([ \t]*)return\b/.exec(lines[i]);
+    if (!match) continue;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (!lines[j].trim()) continue;
+      if (/^[ \t]*/.exec(lines[j])[0].length < match[1].length) break;
+      if (/^[ \t]*assert\b|\b(?:assert\w*|raises|warns)\s*\(/.test(lines[j])) return true;
+    }
+  }
+  return false;
+}
+
 function hasAddedDisable(source, added, ext) {
   // Also accepts the bare code string of earlier versions (then the code serves as its own clean text).
   const { code, clean } = typeof source === 'string' ? { code: source, clean: source } : source;
@@ -147,7 +166,10 @@ function hasAddedDisable(source, added, ext) {
   for (const match of code.matchAll(markers)) {
     if (touchesAdded(code, match.index, match[0].length, added)) return true;
   }
-  if (language !== 'js') return false;
+  if (language === 'py') return hasEarlyReturnPython(code, added);
+  if (language === 'ps1') {
+    return hasEarlyReturn(code, added, new RegExp('[{}]|' + powershellAssertions.source, 'gim'), /(?<![.$\w-])return\b/gi);
+  }
   const assignments = /(?<![.$\w])(?<declaration>(?:const|let|var)\s+)?assert(?<member>(?:\s*\.\s*\w+|\s*\[[^\]\n]+\])*)\s*=(?!=|>)/g;
   for (const match of code.matchAll(assignments)) {
     if (!touchesAdded(code, match.index, match[0].length, added)) continue;
@@ -179,8 +201,10 @@ function endOfExpression(code, start, untilLineEnd) {
   return code.length;
 }
 
-// Pester "Should -X", Assert-*/Confirm-* calls (not their function definitions) and throw statements.
-const powershellAssertions = /^(?:[^\n]*?\|\s*)?[ \t]*Should\s+-[A-Za-z]+|(?<!\bfunction\s+(?:\w+:)?)(?<![\w$.-])(?:Assert|Confirm)-\w[\w-]*|(?<![\w$.:-])throw(?![\w-])/gim;
+// Pester "Should -X", Assert-*/Confirm-* calls (not their function definitions), throw statements and the
+// Check/Expect helpers of plain PowerShell test scripts, called with a label: Check 'label' (...), Expect "...".
+// The lookahead accepts "_" because the code view masks string contents with underscores.
+const powershellAssertions = /^(?:[^\n]*?\|\s*)?[ \t]*Should\s+-[A-Za-z]+|(?<!\bfunction\s+(?:\w+:)?)(?<![\w$.-])(?:Assert|Confirm)-\w[\w-]*|(?<!\bfunction\s+)(?<![\w$.:-])(?:Check|Expect)(?=[ \t]+[_"'$(])|(?<![\w$.:-])throw(?![\w-])/gim;
 
 function assertions({ code, clean, pattern }, ext) {
   const starts = ext === 'ps1' ? powershellAssertions

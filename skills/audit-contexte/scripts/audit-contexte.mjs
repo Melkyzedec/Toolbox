@@ -23,7 +23,8 @@ const KNOWN_LIMITS = [
   'Antigravity 2.38.0 (serveur de langage et guide de migration intégrés). Les chemins .agents/skills et ~/.gemini/config/skills sont identifiables. La priorité entre les chemins et le chargement à chaque tour des règles de plugins restent non confirmés hors ligne.',
 ];
 
-const SECRET_FILE_RE = /(?:^\.env(?:\.|$)|\.(?:pem|key|pfx|p12|kdbx)$|vault.*\.sqlite|^\.credentials\.json$|^auth\.json$|^mcp_oauth_tokens\.json$)/i;
+// Same private names as check-release.ps1, package-skills.py and the garde-secrets hook.
+const SECRET_FILE_RE = /(?:^\.env(?:\.|$)|\.(?:pem|key|pfx|p12|kdbx|keystore|jks)$|vault.*\.sqlite|^\.?credentials\.json$|^service-account[^/\\]*\.json$|^secrets\.(?:ya?ml|json|toml)$|^id_(?:rsa|ed25519|ecdsa|dsa)$|^\.(?:git-credentials|netrc|pgpass)$|^auth\.json$|^mcp_oauth_tokens\.json$)/i;
 const HUMAN_CARD_RE = /carte humaine|doc(?:umentation)? humaine|ne jamais charger en ex[ée]cution|jamais charg[ée]e? en ex[ée]cution|hors ex[ée]cution courante/iu;
 const VALUE_FLAGS = { '--workspace': 'workspace', '--home': 'home', '--format': 'format', '--out': 'out', '--profile': 'profile' };
 const CLI_HELP = `Utilisation : node scripts/audit-contexte.mjs [options]
@@ -132,10 +133,16 @@ function createInputs(workspace, home) {
       return fs.statSync(real).isFile() ? fs.readFileSync(real, 'utf8').normalize('NFC') : null;
     } catch { return null; }
   }
+  // An invalid JSON file is reported as unreadable instead of being audited as an empty configuration.
+  const unreadableJson = new Set();
   function readJson(candidate) {
     const text = readText(candidate);
     if (!text) return null;
-    try { return JSON.parse(text); } catch { return null; }
+    const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+    try { return JSON.parse(body); } catch {
+      unreadableJson.add(candidate);
+      return null;
+    }
   }
   function readToml(candidate) {
     const absent = { status: 'absent', config: {} };
@@ -153,7 +160,7 @@ function createInputs(workspace, home) {
     } catch { return unreadable; }
   }
   return {
-    denied, readText, readJson, readToml,
+    denied, unreadableJson, readText, readJson, readToml,
     stat(candidate) {
       const real = resolveInput(candidate);
       if (!real) return undefined;
@@ -959,6 +966,12 @@ export function runContextAudit({ workspace = DEFAULT_WORKSPACE, home = os.homed
     for (const skill of [...tool.skills, ...(tool.pluginSkills || [])]) {
       if (skill.description) skill.description = MASKED;
     }
+  }
+  if (inputs.unreadableJson.size) {
+    // Only the folder and file names, never the content nor the full path.
+    const names = [...inputs.unreadableJson].map(p => path.join(path.basename(path.dirname(p)), path.basename(p))).sort();
+    findings.push({ check: 'Lecture', severity: 'HIGH', tool: 'all', code: 'json-unreadable',
+      message: `JSON illisible (${names.join(', ')}) : inventaire des réglages, MCP et hooks indéterminé.` });
   }
   if (inputs.denied.size) {
     findings.push({ check: 'Lecture', severity: 'HIGH', tool: 'all', code: 'read-path-denied',

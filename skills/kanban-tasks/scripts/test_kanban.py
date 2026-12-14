@@ -9,6 +9,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1059,7 +1060,16 @@ class TestKanbanTasks(unittest.TestCase):
             self.assertGreaterEqual(len(parser.nonces), 2)
             for script_nonce in parser.nonces:
                 self.assertEqual(script_nonce, nonce_m.group(1))
-            status2, hdrs2, _ = self._raw_request(port, "GET", "/kanban.html", {"Host": f"127.0.0.1:{port}"})
+            # Contre-audit 2bf7c19 (constat 16) : seconde page servie AVEC la session, sinon un 401 sans nonce
+            # rendait la comparaison vraie même avec un nonce figé.
+            status2, hdrs2, _ = self._raw_request(
+                port, "GET", "/kanban.html",
+                {"Host": f"127.0.0.1:{port}", "Cookie": f"kanban_session={self._session_token}"},
+            )
+            self.assertEqual(status2, 200, "la seconde page doit être servie avec la même session")
+            nonce2_m = re.search(r"script-src[^;]*'nonce-([A-Za-z0-9_-]+)'", hdrs2.get("content-security-policy", ""))
+            self.assertIsNotNone(nonce2_m, "la seconde page doit aussi annoncer un nonce")
+            self.assertNotEqual(nonce_m.group(1), nonce2_m.group(1), "le nonce doit changer à chaque réponse")
             self.assertNotEqual(hdrs.get("content-security-policy"), hdrs2.get("content-security-policy"),
                                 "le nonce doit changer à chaque réponse")
             # Le fichier statique sur disque ne porte ni nonce ni jeton
@@ -1482,6 +1492,100 @@ class TestKanbanTasks(unittest.TestCase):
             kanban.load_all_records(self.board_dir)
         self.assertNotIn(str(self.board_dir), str(exc_ctx.exception))
         bad_md.unlink()
+
+
+def _js_function(src: str, name: str) -> str:
+    """Source d'une fonction JS nommée du gabarit (accolades équilibrées, chaînes et commentaires ignorés)."""
+    start = src.index(f"function {name}(")
+    depth, quote, j = 0, None, src.index("{", start)
+    while j < len(src):
+        c = src[j]
+        if quote:
+            if c == "\\":
+                j += 2
+                continue
+            if c == quote:
+                quote = None
+        elif src.startswith("//", j):
+            j = src.index("\n", j)
+            continue
+        elif c in "\"'`":
+            quote = c
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return src[start:j + 1]
+        j += 1
+    raise AssertionError(f"fonction {name} non terminée")
+
+
+class TestKanbanPageScripts(unittest.TestCase):
+    """Contre-audit 2bf7c19 (constats 15 et 18) : JS de la page interactive vérifié par node."""
+
+    def setUp(self) -> None:
+        self.node = shutil.which("node")
+        # Pas de saut silencieux : sans node, le JS de la page n'est pas vérifié et la suite doit échouer.
+        self.assertIsNotNone(self.node, "node introuvable : le JS de la page ne peut pas être vérifié")
+        self._tmp = tempfile.TemporaryDirectory(prefix="canary_kanban_js_")
+        self.board_dir = Path(self._tmp.name) / "kanban"
+        self.assertEqual(run_cli(self.board_dir, ["init", "--title", "CANARY_TEST_JS"]).returncode, 0)
+        self.assertEqual(run_cli(self.board_dir, ["add", "--title", "CANARY_TEST_carte"]).returncode, 0)
+        cfg = kanban.load_config(self.board_dir)
+        active, archived = kanban.load_all_records(self.board_dir)
+        enriched = kanban.enrich_records(active, archived, cfg, today_str="2026-12-09")
+        self.page = kanban.render_kanban_html(cfg, enriched, today_str="2026-12-09", interactive=True,
+                                              csrf_token="CANARY_TEST_csrf", script_nonce="CANARYTESTnonce")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _node(self, code: str) -> subprocess.CompletedProcess:
+        path = Path(self._tmp.name) / "harnais.js"
+        path.write_text(code, encoding="utf-8")
+        return subprocess.run([self.node, str(path)], capture_output=True, text=True, encoding="utf-8",
+                              timeout=30, check=False)
+
+    def test_page_scripts_pass_node_check(self) -> None:
+        scripts = re.findall(r"<script(?![^>]*application/json)[^>]*>(.*?)</script>", self.page, re.S)
+        self.assertGreaterEqual(len(scripts), 1, "la page interactive doit embarquer son script")
+        for i, body in enumerate(scripts):
+            path = Path(self._tmp.name) / f"page-{i}.js"
+            path.write_text(body, encoding="utf-8")
+            res = subprocess.run([self.node, "--check", str(path)], capture_output=True, text=True,
+                                 encoding="utf-8", timeout=30, check=False)
+            self.assertEqual(res.returncode, 0, f"script {i} invalide : {res.stderr[-800:]}")
+
+    def test_http_401_is_an_expired_session_not_a_stopped_server(self) -> None:
+        funcs = [_js_function(self.page, n) for n in ("handleApiError", "refreshFromServer")]
+        harness = """
+var banners = [], refreshed = 0, DATA = { interactive: true };
+function showErrorBanner(m) { banners.push(String(m)); }
+function hideErrorBanner() {} function populateSelects() {} function renderMain() {}
+function runApiAction() {} function showToast() {}
+var window = { location: { reload: function () {} } };
+FUNCS
+var realRefresh = refreshFromServer;
+refreshFromServer = function () { refreshed++; };
+handleApiError(401, { ok: false, error: "Session non autoris\\u00e9e" }, function () {});
+var r1 = { banners: banners.slice(), refreshed: refreshed };
+banners = []; refreshFromServer = realRefresh;
+fetch = function () {
+  return Promise.resolve({ ok: false, status: 401, json: function () { return Promise.resolve({ ok: false }); } });
+};
+realRefresh(true);
+setTimeout(function () { console.log(JSON.stringify({ r1: r1, r2: banners })); }, 100);
+""".replace("FUNCS", "\n".join(funcs))
+        res = self._node(harness)
+        self.assertEqual(res.returncode, 0, res.stderr[-800:])
+        out = json.loads(res.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["r1"]["refreshed"], 0, "un 401 ne doit pas relancer une relecture vouée à l'échec")
+        self.assertEqual(len(out["r1"]["banners"]), 1, out)
+        for msg in (out["r1"]["banners"][0], out["r2"][-1] if out["r2"] else ""):
+            self.assertRegex(msg, r"(?i)session", out)
+            self.assertRegex(msg, r"(?i)expir", out)
+            self.assertNotIn("ne répond pas", msg)
 
 
 if __name__ == "__main__":

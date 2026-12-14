@@ -12,6 +12,7 @@ flowchart TB
     SPLIT{"Refonte lourde / changement\nde declenchement ou securite ?"}
     AUDITREF["Basculer vers skill-audit-refonte"]
     A1["Annexe 1 : references/conception-securite-dlp.md\nArchitecture + Frontmatter + DLP/Safety-Net (0 USD)\n+ MAJ obligatoire de references/processus.md"]
+    GI["Guide utilisateur : skill guided-install\n(references/guide.md, 0 commande a taper,\njournal et desinstallation inverse)"]
     A2["Annexe 2 : references/distribution-validation.md\nDistribution + Validation\n(profil Max optionnel : 3 zones + synchro)"]
 
     subgraph Promo["Profil Max optionnel : copies reelles identiques (SHA-256)"]
@@ -29,7 +30,7 @@ flowchart TB
     SPLIT -- "Oui" --> AUDITREF
     SPLIT -- "Non (creation ou MAJ modifiant flux)" --> A1
     SPLIT -- "Non (synchro / .zip seuls)" --> A2
-    A1 --> A2
+    A1 --> GI --> A2
     A2 --> PERSO
     PERSO --> PUB
     PERSO --> AGY
@@ -45,7 +46,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    GATE["check-release.ps1 -Fast (pwsh ou powershell)\nskill github-open-source-release requise\nLayout + DLP + SAST + Gitleaks\n-> status: passed (sinon non execute / a corriger)"]
+    GATE["check-release.ps1 -Fast (pwsh ou powershell)\nrequise pour publier (github-open-source-release) ;\nusage perso : controles locaux, porte notee non lancee\nLayout + DLP + SAST + Gitleaks\n-> status: passed (sinon non execute / a corriger)"]
     QV["Validateur Codex (quick_validate.py)\n(si Codex dans le perimetre)\n-> Skill is valid!"]
     HASH["Controle Parite & Proprete\n• Memes SHA-256 sur les cibles actives\n• UTF-8 sans BOM · LF\n• 0 __pycache__ / .pyc / README.md"]
     ISO["Isolation Stricte\n• agents/openai.yaml dans Codex seul\n• .zip POSIX sans agents/ (si genere)"]

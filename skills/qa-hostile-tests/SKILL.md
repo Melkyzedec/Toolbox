@@ -1,12 +1,6 @@
 ---
 name: qa-hostile-tests
-description: >
-  Concevoir, écrire et exécuter une batterie de tests hostiles (E2E réels,
-  cohérence logique et machine à états, cas limites, pièges Windows, sécurité/RGPD)
-  pour malmener un projet sans complicité avec l'agent développeur, à 0 USD.
-  Utiliser dès que l'utilisateur demande de créer des tests robustes, tester
-  la logique d'un projet développé sans tests, faire passer un stress test QA
-  ou chercher les failles d'une application/CLI/script nouvellement codé.
+description: Concevoir, écrire et exécuter une batterie de tests hostiles (E2E réels, cohérence logique et machine à états, cas limites, pièges Windows, sécurité/RGPD) pour malmener un projet sans complicité avec l'agent développeur, à 0 USD. Utiliser dès que l'utilisateur demande de créer des tests robustes, tester la logique d'un projet développé sans tests, faire passer un stress test QA ou chercher les failles d'une application/CLI/script nouvellement codé.
 ---
 
 # Testeur Hostile Indépendant — Batterie de Tests & Propositions de Correctifs (`0 USD`)
@@ -86,4 +80,4 @@ Termine toujours par ce bilan structuré, directement exploitable même par un n
 
 ## 4. Références
 - Matrice des attaques hostiles : `references/matrice-tests-hostiles.md`.
-- Cartographie des processus : `references/processus.md`.
+- Cartographie des processus : `references/processus.md` *(carte humaine uniquement — ne jamais charger en exécution courante)*.

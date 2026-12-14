@@ -41,6 +41,12 @@ test('checkPatch survives deterministic hostile patches', () => {
     if (random() < 0.25) candidate = candidate.slice(0, Math.floor(random() * candidate.length));
     const result = checkPatch(candidate);
     assert.ok([0, 1, 2].includes(result), `unexpected result ${result}`);
+    // Contre-audit 2bf7c19 (constat 12) : verdict déterministe, et une assertion retirée sans rien d'autre est toujours vue.
+    assert.equal(checkPatch(candidate), result, 'same patch, same verdict');
+  }
+  for (const ext of ['js', 'py', 'ps1']) {
+    const removed = { js: 'assert.equal(CANARY_TEST, 1);', py: 'assert CANARY_TEST == 1', ps1: '$CANARY_TEST | Should -Be 1' }[ext];
+    assert.equal(checkPatch(patch(ext, removed, '')), 2, `${ext}: removed assertion`);
   }
 });
 
@@ -56,6 +62,9 @@ test('detects real disable directives and tolerates hostile literals/comments', 
     const [ext, before, disabled, hostile] = cases[Math.floor(random() * cases.length)];
     assert.equal(checkPatch(patch(ext, before, disabled)), 1);
     assert.doesNotThrow(() => checkPatch(patch(ext, before, `${before}\n${hostile}\n${'😀'.repeat(index % 7)}`)));
+    // Contre-audit 2bf7c19 (constat 12) : des marqueurs cités en commentaire ou en chaîne ne changent pas le verdict.
+    assert.equal(checkPatch(patch(ext, before, `${before}\n${hostile}\n${'😀'.repeat(index % 7)}`)),
+      checkPatch(patch(ext, before, before)), `${ext}: hostile literals changed the verdict`);
   }
 });
 

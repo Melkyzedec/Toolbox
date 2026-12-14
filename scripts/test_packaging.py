@@ -318,7 +318,7 @@ class TestPackager(unittest.TestCase):
                     if p.is_file()
                     and "__pycache__" not in p.parts
                     and p.suffix not in {".pyc", ".pyo"}
-                    and p.relative_to(skill_src).as_posix() != "agents/openai.yaml"
+                    and p.relative_to(skill_src).parts[0] != "agents"
                 )
 
                 with zipfile.ZipFile(z1, "r") as zf:
@@ -356,6 +356,10 @@ class TestPackager(unittest.TestCase):
                 encoding="utf-8",
             )
             (sample / "agents" / "openai.yaml").write_text("interface:\n  display_name: Sample\n", encoding="utf-8")
+            # Contre-audit 2bf7c19, constat 24 : tout le dossier agents/ est exclu, pas seulement openai.yaml.
+            (sample / "agents" / "claude.yaml").write_text("interface:\n  display_name: Sample\n", encoding="utf-8")
+            (sample / "agents" / "sub").mkdir()
+            (sample / "agents" / "sub" / "notes.md").write_text("CANARY_TEST_\n", encoding="utf-8")
             (sample / "__pycache__" / "mod.pyc").write_bytes(b"\x00\x01")
             (sample / "Thumbs.db").write_bytes(b"\x00")
 
@@ -428,6 +432,8 @@ class TestPackagerHardening(unittest.TestCase):
             ".git-credentials", ".netrc", ".pgpass", ".ssh/config", ".aws/credentials", "references/.gnupg/x.txt",
             "coffre.kdbx", "client.ovpn", "terraform.tfstate", "infra/prod.tfstate.backup", ".htpasswd",
             ".kube/config", ".docker/config.json",
+            # Contre-audit 2bf7c19, constat 22 : données clients brutes.
+            "00-BRUT-CLIENT/CANARY_TEST_export.csv", "references/00-brut-client/notes.md",
         ]
         for rel in private_names:
             with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:

@@ -96,6 +96,34 @@ try {
   W (Join-Path $p 'test.ps1') "exit 1`n"
   $r = Run $p $mutants $cmd
   Check 'des tests déjà en échec bloquent la mesure' ($r.code -eq 1 -and $r.json.status -eq 'baseline-failed') "code=$($r.code) status=$($r.json.status)"
+
+  # Contre-audit 2bf7c19 (constat 13) : un mutant qui casse la syntaxe n'est pas un mutant tué.
+  $s = Join-Path $root 'projet-syntaxe'
+  $py = @('python', 'python3', 'py') | Where-Object { Get-Command $_ -CommandType Application -ErrorAction SilentlyContinue } | Select-Object -First 1
+  Check 'python et node présents pour les cas de syntaxe' ([bool]$py -and [bool](Get-Command node -CommandType Application -ErrorAction SilentlyContinue)) 'python ou node introuvable'
+  W (Join-Path $s 'regle.ps1') "function Get-Double([int]`$x) { return `$x * 2 }`n"
+  W (Join-Path $s 'regle.mjs') "export const double = (x) => { return x * 2 };`nif (double(2) !== 4) process.exit(1);`n"
+  W (Join-Path $s 'regle.py') "def double(x):`n    return x * 2`n`nassert double(2) == 4`n"
+  W (Join-Path $s 'test.ps1') "`$ErrorActionPreference = 'Stop'`n. `"`$PSScriptRoot\regle.ps1`"`nif ((Get-Double 2) -ne 4) { exit 1 }`nnode `"`$PSScriptRoot\regle.mjs`"; if (`$LASTEXITCODE) { exit 1 }`n$py `"`$PSScriptRoot\regle.py`"; if (`$LASTEXITCODE) { exit 1 }`nexit 0`n"
+  $mSyn = Join-Path $root 'syntaxe.json'
+  W $mSyn '[{"id":"ps1-casse","file":"regle.ps1","from":"return $x * 2 }","to":"return $x * 2"},{"id":"mjs-casse","file":"regle.mjs","from":"return x * 2 };","to":"return x * 2 ;"},{"id":"py-casse","file":"regle.py","from":"    return x * 2","to":"return x * 2"},{"id":"valide","file":"regle.ps1","from":"$x * 2","to":"$x * 3"}]'
+  $r = Run $s $mSyn $cmd
+  $na = @($r.json.notApplied) -join ' '
+  Check 'P11 mutants à la syntaxe cassée écartés, pas comptés tués' ($r.code -eq 1 -and $r.json.applied -eq 1 -and $r.json.killed -eq 1 -and $r.json.status -eq 'below-threshold') "out=$($r.out)"
+  Check 'P11 mutants à la syntaxe cassée nommés (ps1, mjs, py)' ($na -match 'ps1-casse \(syntaxe invalide' -and $na -match 'mjs-casse \(syntaxe invalide' -and $na -match 'py-casse \(syntaxe invalide') "notApplied=$na"
+
+  # Contre-audit 2bf7c19 (constat 14) : un fichier non suivi (mais non ignoré) est copié ; un fichier ignoré ne l'est pas.
+  $g = Join-Path $root 'projet-git'
+  W (Join-Path $g 'regle.ps1') "function Get-Double([int]`$x) { return `$x * 2 }`n"
+  W (Join-Path $g 'aide.ps1') "function Get-Attendu { return 4 }`n"
+  W (Join-Path $g '.gitignore') "CANARY_TEST_ignore.txt`n"
+  W (Join-Path $g 'CANARY_TEST_ignore.txt') "CANARY_TEST_`n"
+  W (Join-Path $g 'test.ps1') "`$ErrorActionPreference = 'Stop'`n. `"`$PSScriptRoot\regle.ps1`"`n. `"`$PSScriptRoot\aide.ps1`"`nif (Test-Path `"`$PSScriptRoot\CANARY_TEST_ignore.txt`") { exit 2 }`nif ((Get-Double 2) -ne (Get-Attendu)) { exit 1 }`nexit 0`n"
+  git -C $g init -q; git -C $g add regle.ps1 test.ps1 .gitignore
+  $mGit = Join-Path $root 'git.json'
+  W $mGit '[{"id":"valide","file":"regle.ps1","from":"$x * 2","to":"$x * 3"}]'
+  $r = Run $g $mGit $cmd
+  Check 'P11 fichier non suivi copié, fichier ignoré exclu' ($r.code -eq 0 -and $r.json.status -eq 'passed' -and $r.json.score -eq 100) "out=$($r.out)"
 } finally {
   Remove-Item -Recurse -Force -LiteralPath $root -ErrorAction SilentlyContinue
 }

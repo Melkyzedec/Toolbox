@@ -13,6 +13,8 @@ param(
 # -TestCommand : commande lancée depuis la racine de la copie (ex. "npm test", "python -m unittest").
 # -TimeoutSec : durée maximale d'un lancement des tests ; au-delà, le processus et ses enfants sont arrêtés.
 #               Un mutant qui bloque les tests est compté comme détecté (« timeout ») ; un témoin trop long bloque la mesure.
+# Un mutant qui casse la syntaxe (.ps1, .js/.mjs/.cjs, .py) est écarté (« syntaxe invalide »), jamais compté tué.
+# La copie reprend les fichiers suivis et non suivis par Git, sans les fichiers ignorés (.gitignore).
 # Sortie : un résumé JSON unique ; code 1 si le score est inférieur à -MinScore, si un mutant est refusé ou
 # ne s'applique pas, ou si le témoin échoue.
 $ErrorActionPreference = 'Stop'
@@ -49,6 +51,33 @@ function Invoke-Tests([string]$dir) {
     return @{ timedOut = $false; code = [int]$proc.ExitCode }
 }
 
+# A mutant that breaks the syntax makes the tests fail for the wrong reason: it proves nothing and is not
+# counted as killed. Returns $null when the file parses (or has no known checker), otherwise the reason.
+function Get-SyntaxProblem([string]$path) {
+    $ext = [IO.Path]::GetExtension($path).ToLowerInvariant()
+    if ($ext -in @('.ps1', '.psm1', '.psd1')) {
+        $tokens = $null; $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+        if (@($errors).Count) { return 'syntaxe invalide après mutation' }
+        return $null
+    }
+    if ($ext -in @('.js', '.mjs', '.cjs')) {
+        $exe = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (!$exe) { return 'syntaxe non vérifiable (node absent)' }
+        $argList = @('--check', $path)
+    } elseif ($ext -eq '.py') {
+        $exe = @('python', 'python3', 'py') | ForEach-Object { Get-Command $_ -CommandType Application -ErrorAction SilentlyContinue } | Select-Object -First 1
+        if (!$exe) { return 'syntaxe non vérifiable (python absent)' }
+        $argList = @('-I', '-c', 'import ast,sys,pathlib; ast.parse(pathlib.Path(sys.argv[1]).read_bytes())', $path)
+    } else {
+        return $null
+    }
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { & $exe.Source @argList *> $null; $code = $LASTEXITCODE } finally { $ErrorActionPreference = $prev }
+    if ($code -ne 0) { return 'syntaxe invalide après mutation' }
+    return $null
+}
+
 # Resolves a mutant's file inside the work copy, or returns $null when the path would leave it.
 function Resolve-MutantPath([string]$rel) {
     if (!$rel -or $rel.Contains([string][char]0)) { return $null }
@@ -80,8 +109,9 @@ try {
     $workFull = [IO.Path]::GetFullPath($work).TrimEnd([char[]]'\/')
     $tracked = @()
     if (Test-Path -LiteralPath (Join-Path $projectRoot '.git')) {
+        # Tracked and untracked files, ignored ones excluded (.gitignore): the copy is what the tests see.
         # -z keeps non-ASCII names intact; files deleted from the working tree are skipped.
-        $tracked = @(((git -C $projectRoot ls-files -z) -join '') -split [char]0 | Where-Object { $_ })
+        $tracked = @(((git -C $projectRoot ls-files -z --cached --others --exclude-standard) -join '') -split [char]0 | Where-Object { $_ })
     }
     if ($tracked.Count) {
         foreach ($f in $tracked) {
@@ -119,6 +149,8 @@ try {
         $hasBom = $origBytes.Length -ge 3 -and $origBytes[0] -eq 0xEF -and $origBytes[1] -eq 0xBB -and $origBytes[2] -eq 0xBF
         try {
             [IO.File]::WriteAllText($path, $orig.Replace($from, [string]$m.to), (New-Object System.Text.UTF8Encoding($hasBom)))
+            $problem = Get-SyntaxProblem $path
+            if ($problem) { $results += [pscustomobject]@{ id = $m.id; result = 'not-applied'; reason = $problem }; continue }
             $run = Invoke-Tests $work
             $outcome = if ($run.timedOut) { 'timeout' } elseif ($run.code -ne 0) { 'killed' } else { 'survived' }
             $results += [pscustomobject]@{ id = $m.id; result = $outcome }

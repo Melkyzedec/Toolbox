@@ -62,7 +62,7 @@ sequenceDiagram
 
     opt Ouverture visuelle interactive
         Agent->>Web: Lance serve --port 8765 en arrière-plan (non bloquant)
-        Web-->>Agent: URL http://127.0.0.1:<port>/kanban.html (repli port libre auto)
+        Web-->>Agent: URL http://127.0.0.1:<port>/kanban.html?token=<jeton> (repli port libre auto)
         Agent-->>Humain: Retourne l'URL locale interactive
     end
 
@@ -73,7 +73,7 @@ sequenceDiagram
     Engine->>Disk: Dépose en en_revue pour validation humaine
 
     Humain->>Web: Glisser-déposer ou validation manuelle (+ Réglages / PJ)
-    Web->>Engine: POST /api/op (avec jeton CSRF éphémère)
+    Web->>Engine: POST /api/action (avec jeton CSRF éphémère)
     Engine->>Disk: Valide en_revue -> termine + re-génère KANBAN.md
 
     opt Si KANBAN.md a été modifié à la main (Obsidian)
@@ -91,8 +91,8 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> idees : add --status idees
-    [*] --> a_faire : add (défaut)
+    [*] --> idees : add (défaut)
+    [*] --> a_faire : add --status a_faire
 
     idees --> a_faire : Triage / promotion
     a_faire --> en_cours : claim --start / move en_cours
