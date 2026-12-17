@@ -9,7 +9,7 @@
     {
       "name": "toolbox",
       "source": "./",
-      "description": "Catalogue open source de 7 skills développeur : publication GitHub sécurisée, tests hostiles QA, audit de tests, standard de skills, audit/refonte prouvée de skills, audit du contexte injecté (0 token) et Kanban Markdown local.",
+      "description": "Catalogue open source de 8 skills développeur : publication GitHub sécurisée, tests hostiles QA, audit de tests, standard de skills, audit/refonte prouvée de skills, audit du contexte injecté (0 token), Kanban Markdown local et délégation contrôlée à Dot.",
       "category": "development",
       "tags": [
         "skills",

@@ -20,6 +20,7 @@ SKILLS_DIR = REPO_ROOT / "skills"
 PACKAGER = REPO_ROOT / "scripts" / "package-skills.py"
 EXPECTED_SKILLS = [
     "audit-contexte",
+    "dot-delegation",
     "github-open-source-release",
     "kanban-tasks",
     "mon-standard-skill",
