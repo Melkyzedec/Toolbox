@@ -11,7 +11,7 @@ Prépare une demande bornée, fais réaliser le travail directement dans le fil 
 
 - **Personne** : valide le périmètre, envoie le prompt ou autorise son envoi, décide des réglages permanents et de toute publication ou fusion.
 - **Dot** : exécute la demande directement dans son cloud. Ne sous-délègue pas et n'accède pas au PC. Ne crée une branche ou une PR en brouillon que si la demande les autorise.
-- **Orchestrateur** : prépare les prompts, relit les livrables, rejoue les contrôles sur une copie isolée et recommande une décision. Ne pilote pas Dot et ne fusionne pas de sa propre initiative.
+- **Orchestrateur** : prépare les prompts, relit les livrables, rejoue les contrôles sur une copie isolée et recommande une décision. Ne pilote Dot (envoi de prompt, réglages) qu'avec l'accord explicite de la personne ; ne fusionne pas de sa propre initiative.
 
 ## Garde-fous
 

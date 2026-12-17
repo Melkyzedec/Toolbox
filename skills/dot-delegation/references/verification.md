@@ -23,7 +23,7 @@
 
 Les cas suivants viennent du même relevé des **16 et 17 décembre 2026**, brief §8. Traite-les comme pistes de diagnostic, pas comme règles universelles.
 
-- Un **403** avec « Resource not accessible by integration » a été levé après installation de l'application sur les dépôts choisis. Le code seul ne prouve pas la cause. Après un refus : consigner l'erreur, constater l'état et s'arrêter. Ne refaire un essai qu'après correction et nouvel accord.
+- **Cause constatée dans l'essai :** le **403** « Resource not accessible by integration » est apparu lorsque l'application GitHub était seulement **autorisée sur le compte**, mais **pas installée sur les dépôts**. **Correctif constaté :** après l'avoir installée avec **Only select repositories** sur les seuls dépôts choisis, la PR suivante a été créée sans erreur. Un 403 générique ne suffit pas à diagnostiquer un autre cas. En cas d'erreur d'autorisation : **une seule tentative**, consigner le message exact, vérifier l'état et s'arrêter, sans contournement. Un nouvel essai exige une correction constatée et un nouvel accord.
 - La protection de branche peut manquer sur un dépôt privé selon l'offre GitHub ; ne suppose pas qu'une consigne empêche techniquement un push. Relis l'historique après le travail. Si la règle exige une branche à jour, attends la CI sur la nouvelle base ; les fusions autorisées se font une par une.
 - Dependabot peut recréer une PR avant la fusion ; vérifier la version et le commit effectivement intégrés. Une CI bloquée doit avoir un `timeout-minutes`.
 - Une collecte de sous-titres depuis un PC a rencontré un blocage après des requêtes répétées. Ne force pas l'accès ; si autorisé, préfère le panneau YouTube du navigateur cloud et signale l'absence de transcription.

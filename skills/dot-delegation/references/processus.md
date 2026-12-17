@@ -25,7 +25,7 @@ flowchart TD
 
 | Transition | Contrôle humain |
 | :--- | :--- |
-| Préparer → envoyer | Accord explicite sur le périmètre, seules écritures nécessaires, point d'arrêt. |
+| Préparer → envoyer | Accord explicite avant tout envoi de prompt ou changement de réglage par l'orchestrateur ; seules écritures nécessaires, point d'arrêt. |
 | Exécuter → remettre | Aucun secret ou accès au PC ; preuves, résultats manquants et limites déclarés. |
 | Remettre → décider | Rejeu indépendant ; checks liés au bon commit ; combinaison testée pour plusieurs PR. |
 | Décider → vérifier | Pas de fusion par Dot ; relire ce qui a effectivement été intégré. |
