@@ -34,7 +34,8 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    ZONE["Première interaction : formulaire distinct des zones interdites"]
+    BOOT["Si nécessaire : annoncer et télécharger dans un dossier temporaire neuf, uniquement pour lire le guide"]
+    ZONE["Premier formulaire distinct des zones interdites, avant toute autre recherche ou écriture dans la destination"]
     ZOK{"Réponse explicite et périmètre défini ?"}
     CHECKS["Contrôles autorisés : présent, absent ou non vérifié"]
     SCOPE{"Écriture autorisée et entrée prévue au journal ?"}
@@ -44,7 +45,7 @@ flowchart TD
     UNDO["Rejouer les seules entrées autorisées à l'envers et vérifier"]
     KEEP["Garder le journal et les preuves : retrait proposé séparément après confirmation finale"]
     STOP["Arrêt sans écriture non autorisée"]
-    ZONE --> ZOK
+    BOOT --> ZONE --> ZOK
     ZOK -->|"Oui"| CHECKS --> SCOPE
     ZOK -->|"Non ou sans réponse"| STOP
     SCOPE -->|"Oui"| TRACK

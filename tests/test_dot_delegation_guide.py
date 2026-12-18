@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills/dot-delegation"
 GUIDE = (SKILL / "references/guide.md").read_text(encoding="utf-8")
 MAP = (SKILL / "references/processus.md").read_text(encoding="utf-8")
+PROMPTS = (SKILL / "references/prompts.md").read_text(encoding="utf-8")
 
 
 def section(letter):
@@ -39,15 +40,34 @@ class TestDotDelegationGuide(unittest.TestCase):
         self.assertTrue((ROOT / opener[1]).is_file())
         self.assertTrue(lines[2].startswith("# Toolbox"))
 
-    def test_zones_form_blocks_all_discovery_until_answer(self):
+    def test_zones_form_blocks_everything_except_bootstrap_until_answer(self):
+        host = GUIDE.split("## Hôte", 1)[1].split("## a.", 1)[0]
+        self.assert_order(host, "premier message", "annonce", "dossier temporaire neuf",
+                          "réservé à la session", "pour lire son guide", "sans explorer la machine")
         start = section("a")
-        self.assert_order(start, "première interaction", "formulaire distinct", "attends la réponse",
-                          "sans réponse ou en cas de refus, arrête-toi", "confirme par formulaire")
-        first = start.split("\n2.", 1)[0].lower()
+        first, rest = start.split("\n2.", 1)
+        self.assert_order(first, "seul geste permis", "télécharger la skill", "dossier temporaire neuf",
+                          "réservé à la session", "pour lire son guide", "n'est pas une installation",
+                          "formulaire distinct", "attends la réponse",
+                          "sans réponse ou en cas de refus, arrête-toi")
         for marker in ("détecter un logiciel", "explorer un dossier", "vérifier une installation",
-                       "récupérer un fichier", "même pour vérifier son existence"):
-            self.assertIn(marker, first)
-        self.assertIn("sans explorer la machine", GUIDE.split("## a.", 1)[0])
+                       "récupérer un autre fichier", "écrire dans la destination",
+                       "même pour vérifier son existence"):
+            self.assertIn(marker, first.lower())
+        self.assert_order(rest, "confirme par formulaire", "copie temporaire",
+                          "si la personne l'approuve", "sinon, ignore-la")
+        self.assert_order(MAP, "dossier temporaire neuf", "formulaire distinct des zones interdites")
+
+    def test_template_a_inventories_only_the_connector_chosen_by_the_person(self):
+        template = PROMPTS.split("## A ", 1)[1].split("## B ", 1)[0]
+        self.assertEqual(template.count("[connecteur choisi par la personne]"), 1)
+        self.assertIn("n'inventorie aucun autre connecteur", template.lower())
+        self.assertNotRegex(template.lower(), r"vérifie (?:tous )?les connecteurs")
+        for marker in ("en lecture seule", "ne teste pas un droit d'écriture en écrivant",
+                       "non vérifiables", "compteurs work/codex avant et après"):
+            self.assertIn(marker, template.lower())
+        self.assert_order(section("h"), "demande par formulaire", "connecteur déjà autorisé",
+                          "attends son choix", "avant de proposer le prompt")
 
     def test_states_are_used_for_checks_and_summary(self):
         for letter in ("d", "h"):

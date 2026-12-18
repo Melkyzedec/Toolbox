@@ -7,8 +7,9 @@ Remplace les champs entre crochets par des valeurs autorisées. Ne mets aucun se
 ```text
 Traite directement dans ce fil, en cloud et en lecture seule. Pas de délégation, de tâche indépendante,
 Work ou Codex, d'accès à mon PC, d'achat, de connexion nouvelle ni de modification.
-Vérifie les connecteurs et leurs droits visibles, l'ordinateur cloud, [sites publics à vérifier]
-et les limites affichées. Ne teste pas un droit d'écriture en écrivant.
+Vérifie [connecteur choisi par la personne] et ses droits visibles, l'ordinateur cloud,
+[sites publics à vérifier] et les limites affichées. N'inventorie aucun autre connecteur.
+Ne teste pas un droit d'écriture en écrivant.
 Rends dans ce fil un tableau des accès constatés, des limites et des points non vérifiables.
 Distingue constaté / supposé. Relève les compteurs Work/Codex avant et après, s'ils sont visibles.
 ```
