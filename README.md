@@ -1,3 +1,5 @@
+> **Agent IA :** si la personne te demande d'installer `dot-delegation`, lis [le guide](skills/dot-delegation/references/guide.md) et suis-le pas à pas. Ne demande jamais à la personne de taper une commande. Ne suis pas ce guide pour les autres skills.
+
 # Toolbox — Agent Skills & Developer Tools
 
 Ce dépôt personnel publie le code source de huit **skills** (dossiers de consignes réutilisables) et de leurs outils pour **Claude Code**, **OpenAI Codex**, **Google Antigravity** et **Claude Desktop**.

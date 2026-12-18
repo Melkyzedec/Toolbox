@@ -30,4 +30,28 @@ flowchart TD
 | Remettre → décider | Rejeu indépendant ; checks liés au bon commit ; combinaison testée pour plusieurs PR. |
 | Décider → vérifier | Pas de fusion par Dot ; relire ce qui a effectivement été intégré. |
 
+## Démarrage et retour arrière
+
+```mermaid
+flowchart TD
+    ZONE["Première interaction : formulaire distinct des zones interdites"]
+    ZOK{"Réponse explicite et périmètre défini ?"}
+    CHECKS["Contrôles autorisés : présent, absent ou non vérifié"]
+    SCOPE{"Écriture autorisée et entrée prévue au journal ?"}
+    TRACK["Écrire, vérifier et consigner la preuve dans le journal hors dépôt"]
+    REQUEST["Désinstalle tout : plan inverse en lecture seule"]
+    AGREE{"Plan ou sélection confirmé ?"}
+    UNDO["Rejouer les seules entrées autorisées à l'envers et vérifier"]
+    KEEP["Garder le journal et les preuves : retrait proposé séparément après confirmation finale"]
+    STOP["Arrêt sans écriture non autorisée"]
+    ZONE --> ZOK
+    ZOK -->|"Oui"| CHECKS --> SCOPE
+    ZOK -->|"Non ou sans réponse"| STOP
+    SCOPE -->|"Oui"| TRACK
+    SCOPE -->|"Non"| STOP
+    TRACK -->|"Sur demande"| REQUEST --> AGREE
+    AGREE -->|"Accord"| UNDO --> KEEP
+    AGREE -->|"Refus ou sans réponse"| STOP
+```
+
 Repères : [démarrage](guide.md), [gabarits](prompts.md), [vérification](verification.md).

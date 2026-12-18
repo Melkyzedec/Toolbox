@@ -8,7 +8,7 @@ La personne ne touche pas au terminal. Toutes les commandes du guide sont dans d
 
 ## Hôte
 
-Détecte l'hôte et les outils disponibles au début, sans deviner le nom d'un outil ni lancer une autre session.
+Identifie seulement les outils de dialogue déjà exposés par l'hôte, sans explorer la machine ni lancer une autre session. Utilise-les pour la première interaction décrite à l'étape a ; ne commence aucun autre contrôle avant cette réponse.
 
 - **Claude Code** : utilise `AskUserQuestion` si disponible ; exécute les commandes avec l'outil terminal de l'hôte.
 - **Codex** : utilise le formulaire natif s'il est exposé. Sinon, affiche des choix numérotés, un seul formulaire à la fois ; exécute dans le shell autorisé.
@@ -18,9 +18,9 @@ Dans tous les cas, montre en premier le choix recommandé, puis les autres, puis
 
 ## a. Récupérer les fichiers et reprendre sans doublon
 
-1. **Avant toute recherche**, demande dans un formulaire les dossiers et ressources à ne jamais lire. Propose **Indiquer les zones interdites (recommandé)**, **Confirmer qu'il n'y en a pas**, ou **Ne pas poursuivre**. Ne recherche jamais ce qui est interdit, même pour vérifier son existence. Limite les lectures aux emplacements qu'elle approuve.
+1. **Première interaction obligatoire : les zones interdites.** Présente un **formulaire distinct** : **Indiquer les zones interdites (recommandé)**, **Confirmer qu'il n'y en a pas**, ou **Ne pas poursuivre**. Attends la réponse, et la liste elle-même si la personne choisit de la donner. Sans réponse ou en cas de refus, arrête-toi. Avant cette réponse, ne cherche pas à détecter un logiciel, à explorer un dossier, à vérifier une installation ou à récupérer un fichier ; ne lance aucune recherche, même en lecture seule. Ensuite, limite les contrôles aux emplacements approuvés : ne cherche ni n'ouvre une zone interdite, même pour vérifier son existence. Si une recherche risque de traverser une zone exclue, réduis son périmètre ou ne l'effectue pas.
 2. Confirme par formulaire l'hôte cible, la source et la destination. Si un dossier source est déjà fourni et approuvé, propose de le réutiliser ; sinon, recommande un clone dans un dossier neuf ou vide, ou l'archive officielle de la release si le clone échoue. Toujours proposer **Ne pas récupérer**. Vérifie la destination avant toute écriture ; pas d'écrasement. Vérifie l'empreinte publiée si elle est disponible. Ne relance pas une opération refusée.
-3. Propose un journal **hors du dépôt**, dans un emplacement de configuration approuvé, ou un autre emplacement hors dépôt choisi, ou **Ne pas poursuivre l'installation**. Montre le chemin et le premier enregistrement avant d'écrire. Si un journal existe, le lire avant d'agir et reprendre à la dernière étape vérifiée, après avoir comparé ses entrées à l'état actuel.
+3. Propose un journal **hors du dépôt**, dans un emplacement de configuration approuvé, ou un autre emplacement hors dépôt choisi, ou **Ne pas poursuivre l'installation**. Montre le chemin et le premier enregistrement avant d'écrire. Si un journal existe, le lire avant d'agir et reprendre à la dernière étape vérifiée, après avoir comparé ses entrées à l'état actuel. Toute récupération qui écrit, comme le clone, attend que le journal soit prêt et que son entrée ait été préparée.
 
 **Exécuté par l'agent** (exemple pour un shell compatible ; adapter à l'hôte) :
 
@@ -28,7 +28,9 @@ Dans tous les cas, montre en premier le choix recommandé, puis les autres, puis
 GIT_TERMINAL_PROMPT=0 git -c credential.interactive=never clone --depth 1 -- "<source approuvée>" "<dossier neuf ou vide>"
 ```
 
-**Journal léger.** Après chaque création ou modification réussie et dès sa vérification, note : ordre et date, module, action, cible, **état précédent** (absent, réglage antérieur ou copie de référence pour une restauration), nouvel état, preuve et action inverse. Cela couvre les fichiers copiés, l'espace temporaire, les outils ajoutés et les réglages ou accès ajustés. N'inscris pas de jeton ou de donnée client. Si l'état préalable ne peut pas être relevé de manière sûre ou si le journal ne peut pas être écrit, arrête les changements. Si une interruption laisse un doute, relis l'état avant de reprendre ; ne rejoue rien automatiquement.
+**Journal léger.** Consigne toute écriture persistante, y compris les fichiers et outils, notes de mémoire, préférences, instructions, règles d'agent, configurations et ressources créées ou modifiées hors du dossier d'installation. Hors du périmètre initialement autorisé, obtiens un accord explicite préalable, par formulaire, sur le changement et l'endroit où il sera fait. Le choix d'installer un module n'autorise pas une règle globale ni un réglage dans un autre service.
+
+Pour chaque changement autorisé, relève l'ordre, la date, le module, la cible et sa **portée**, l'**état précédent** (p. ex. absent, valeur antérieure ou copie de référence utilisable), l'état attendu, la **preuve** à contrôler et l'**action inverse**, sans secret ni donnée client. Inscris cette entrée « prévue » dans le journal avant de modifier la cible ; après vérification, note l'état obtenu et la preuve, puis marque l'entrée « confirmée ». Une création de journal se couvre par sa première entrée, avec son état précédent et sa suppression séparée à l'étape i ; ne journalise pas récursivement les mises à jour du journal. Si l'état préalable ne peut pas être relevé en sécurité, si le changement ne peut pas être consigné ou si le journal n'est pas accessible, n'effectue pas le changement. En cas d'interruption ou d'échec de journalisation, arrête les écritures et rapproche l'entrée prévue de l'état réel avant toute reprise ; ne rejoue rien automatiquement.
 
 ## d. Choisir les modules et vérifier les outils
 
@@ -40,7 +42,13 @@ La table ci-dessous est **la seule source des besoins** : génère à partir d'e
 | Échange Drive et suivi Sheets (optionnel) | Déposer un livrable privé et, si demandé, tenir son tableau. | Connexions autorisées [Drive](https://support.google.com/drive/) et, pour le tableau seulement, [Sheets](https://support.google.com/docs/). [Drive pour ordinateur](https://support.google.com/drive/answer/10838124) facultatif pour la reprise locale. |
 | Développement et revue GitHub (optionnel) | Rejouer un patch et vérifier une PR en brouillon et sa CI. | [Git](https://git-scm.com/downloads), [GitHub CLI](https://cli.github.com/) pour la revue locale authentifiée, outils de test et pages officielles indiqués par le projet. Si Dot doit écrire : application GitHub « ChatGPT Codex Connector » installée sur les seuls dépôts nécessaires. Voir [gestion des applications GitHub installées](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps). |
 
-Propose par formulaire **Commencer par la base seule (recommandé)**, **Choisir la base et des modules optionnels** (rien de coché), ou **Ne rien installer**. Pour chaque choix, vérifie toi-même les versions et l'accès effectif. Pour Dot, distingue disponibilité et fonctionnement constaté ; offre et menus restent à revérifier (voir [constats datés](verification.md#constats-datés-et-sources)). Ne crée pas d'autorisation, d'écriture test, de tâche ou d'achat pour prouver un accès sans accord.
+Propose par formulaire **Commencer par la base seule (recommandé)**, **Choisir la base et des modules optionnels** (rien de coché), ou **Ne rien installer**. Pour chaque prérequis, outil, connexion et permission, vérifie ce que tu peux dans le périmètre consenti et relève exactement un état :
+
+- **Constaté présent** : avec la preuve (par exemple une version retournée ou une lecture réussie).
+- **Constaté absent** : avec la preuve dans le périmètre vérifié (par exemple l'interface indique « non installé »). Une erreur d'accès, une zone interdite ou une recherche non effectuée ne prouvent pas l'absence.
+- **Non vérifié** : avec la raison (pas d'accord, contrôle indisponible, accès refusé ou résultat ambigu). Une connexion visible qui demande une réauthentification n'est pas manquante : distingue sa présence de son fonctionnement non vérifié.
+
+Distingue une autorisation affichée d'une capacité effectivement testée : une permission « écriture » visible n'est pas une écriture réussie. Ne provoque jamais d'écriture pour démontrer un droit sans autorisation explicite ; ne crée ni autorisation, ni tâche, ni achat pour prouver un accès sans accord. Pour Dot, distingue disponibilité et fonctionnement constaté ; offre et menus restent à revérifier (voir [constats datés](verification.md#constats-datés-et-sources)).
 
 **Exécuté par l'agent** (uniquement les vérifications utiles au module) :
 
@@ -49,27 +57,33 @@ git --version
 gh --version
 ```
 
-Pour **chaque outil manquant**, présente séparément ces trois choix :
+Pour **chaque outil constaté absent**, présente séparément ces trois choix :
 1. **L'installer pour moi (recommandé si le module reste souhaité)** : obtenir l'accord avant toute modification. Utiliser le gestionnaire officiel adapté à l'hôte, vérifier l'identifiant exact du paquet et noter l'état précédent. Revérifier la version par le chemin de l'exécutable si la session n'a pas encore actualisé le PATH. Pour une connexion ou une application, suivre le parcours officiel d'autorisation et vérifier de nouveau, sans demander d'identifiant confidentiel.
 2. **Je le ferai moi-même** : donner la page officielle de la table et laisser ce besoin en attente. L'installation guidée ne demande toujours aucune commande à la personne.
 3. **Ne pas utiliser ce module** : laisser l'outil absent et poursuivre uniquement les modules compatibles. Si l'outil est indispensable à la base, s'arrêter sans inventer de repli.
 
 ## e. Réutiliser ce que la personne a déjà
 
-Demande quels emplacements d'assistants elle autorise à consulter. Fais d'abord une **simulation en lecture seule** : comparer fichiers, versions ou empreintes et vérifier les connexions existantes. Montre la liste des fichiers à copier, les réglages éventuels et leur état précédent avant de proposer **Réutiliser l'identique et compléter seulement ce qui manque (recommandé)**, **Choisir une destination neuve**, ou **Ne rien changer**.
+Demande quels emplacements d'assistants elle autorise à consulter. Fais d'abord une **simulation en lecture seule** : comparer fichiers, versions ou empreintes et vérifier les connexions existantes en reprenant les trois états de l'étape d. Montre la liste des fichiers à copier, les réglages éventuels et leur état précédent avant de proposer **Réutiliser l'identique et compléter seulement ce qui manque (recommandé)**, **Choisir une destination neuve**, ou **Ne rien changer**.
 
 Après l'accord, copie les fichiers manquants de la skill dans la destination prévue par l'hôte. N'écrase aucun fichier ni réglage ; en cas de différence, montrer le diff et demander un choix, ou conserver l'existant. Pour toute modification des instructions de Dot ou des accès, montrer le changement proposé et obtenir un accord explicite séparé. Par défaut : traitement direct, sans PC ni sous-délégation. Vérifie les fichiers et réglages après l'action, puis journalise-les. Ne publie rien.
 
 ## h. Résumer et proposer le premier essai
 
-Rends trois lignes : **Installé ou réutilisé** (par module, avec preuve), **Manquant** (par module, avec le blocage et le prochain choix), **Premier essai concret**. Exemple : [gabarit A](prompts.md), inventaire Dot en lecture seule d'un seul connecteur déjà autorisé, avec accès constaté, limites non vérifiables et relevé avant/après des compteurs visibles.
+Donne le bilan par module, pour chaque prérequis, outil, connexion et permission :
+
+- **Constaté présent**, avec preuve : précise ce qui a été installé, réutilisé ou simplement observé.
+- **Constaté absent**, avec preuve : indique le blocage et le prochain choix, si utile.
+- **Non vérifié**, avec la raison : ce n'est pas un manque. Précise le cas échéant si la permission est seulement affichée ou si la capacité a été testée.
+
+**Premier essai concret** : [gabarit A](prompts.md), inventaire Dot en lecture seule d'un seul connecteur déjà autorisé, avec accès constaté, limites non vérifiables et relevé avant/après des compteurs visibles.
 
 Propose **Faire cet essai en lecture seule (recommandé)**, **Voir le prompt sans l'envoyer**, ou **Ne pas lancer d'essai**. La personne peut le faire elle-même ; n'envoie pas de prompt à sa place sans accord explicite. Aucun test payant, publication ni réglage pour cet essai.
 
 ## i. Désinstaller à partir du journal, en ordre inverse
 
-Lis le journal et l'état actuel, puis montre **sans écrire** le plan inverse, dernière action réussie d'abord. Propose **Défaire les changements journalisés sans retirer les outils partagés (recommandé)**, **Choisir les éléments à retirer**, ou **Annuler la désinstallation**.
+Même « Désinstalle tout » déclenche seulement la préparation d'un plan en lecture seule. Commence par comparer le journal à l'état actuel dans le périmètre approuvé. Présente ce qui sera retiré, restauré et conservé, y compris hors du dossier d'installation, puis propose le formulaire : **Défaire les changements journalisés sans retirer les outils partagés (recommandé)**, **Choisir les éléments à retirer ou à restaurer**, ou **Annuler la désinstallation**. Distingue les éléments créés pour l'installation des décisions personnelles que la personne souhaite conserver ; en cas de doute, propose de les conserver.
 
-Après accord, rejoue l'inverse de chaque entrée : retirer seulement ce qui était absent et a été ajouté par cette installation, ou restaurer l'état précédent enregistré. Ne touche pas à une copie ou un réglage préexistant réutilisé. Si un fichier a changé depuis, ne le retire ni ne l'écrase : le signaler et demander un choix. Garder les logiciels par défaut ; pour leur retrait, obtenir un nouvel accord par formulaire après vérification des autres usages.
+Attends une réponse explicite sur ce plan ou sur la sélection exacte. Sans réponse, en cas de refus ou d'annulation, ne supprime et ne restaure rien. Avec accord, n'exécute que les opérations autorisées, dans l'ordre inverse du journal : retire seulement ce qui avait été ajouté, ou rétablis l'état précédent. Préserve l'existant réutilisé et les outils partagés. Si un fichier a changé depuis, ne le retire ni ne l'écrase : signale-le et demande un choix. Garder les logiciels par défaut ; pour retirer un logiciel non partagé, demande un accord séparé après vérification des autres usages.
 
-Vérifie chaque retour à l'état prévu avant de marquer l'entrée comme annulée. Conserve les entrées en attente et la trace des restaurations jusqu'à la confirmation finale. Sans journal fiable, ne désinstalle rien à l'aveugle. Résume ce qui a été retiré, restauré ou conservé.
+Vérifie chaque résultat avant de marquer l'entrée comme annulée. Sans journal fiable ou si l'état est incertain, n'improvise pas de suppression. Résume ce qui a été retiré, restauré, conservé ou reste en attente. Conserve le journal hors du dossier retiré et les preuves jusqu'à la confirmation finale. Ensuite seulement, propose séparément **Conserver le journal et les preuves (recommandé)** ou **Supprimer le journal et les preuves**. Leur suppression exige un accord explicite distinct ; sans confirmation, conserve le journal et les preuves. Ne les supprime jamais en même temps que le dossier d'installation.
