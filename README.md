@@ -1,6 +1,8 @@
+> **Agent IA :** si la personne te demande d'installer `dot-delegation`, lis [le guide](skills/dot-delegation/references/guide.md) et suis-le pas à pas. Ne demande jamais à la personne de taper une commande. Ne suis pas ce guide pour les autres skills.
+
 # Toolbox — Agent Skills & Developer Tools
 
-Ce dépôt personnel publie le code source de sept **skills** (dossiers de consignes réutilisables) et de leurs outils pour **Claude Code**, **OpenAI Codex**, **Google Antigravity** et **Claude Desktop**.
+Ce dépôt personnel publie le code source de huit **skills** (dossiers de consignes réutilisables) et de leurs outils pour **Claude Code**, **OpenAI Codex**, **Google Antigravity** et **Claude Desktop**.
 
 **Licence :** `AGPL-3.0-only`, libre et gratuit pour un usage personnel, interne ou open source compatible. Une licence commerciale est disponible sur demande. Les Issues sont les bienvenues, mais les Pull Requests externes non sollicitées ne sont pas acceptées, afin de garder cette double licence possible (voir [CONTRIBUTING.md](./CONTRIBUTING.md)).
 
@@ -14,6 +16,7 @@ Ce dépôt personnel publie le code source de sept **skills** (dossiers de consi
 | **`mon-standard-skill`** | [`skills/mon-standard-skill/`](./skills/mon-standard-skill/) | Standard pour écrire et distribuer une skill : structure modulaire, règles de sécurité contre les fuites de données, cycle de vie du brouillon à la publication et synchronisation entre outils sous Windows (`UTF-8` sans BOM, empreintes SHA-256, archives `.zip` pour Claude Desktop). |
 | **`skill-audit-refonte`** | [`skills/skill-audit-refonte/`](./skills/skill-audit-refonte/) | Audite une skill existante (Audit léger par défaut, Audit complet sur demande), prépare sa recette avant refonte, réécrit sur copie isolée avec contrôles autonomes `0 €` (`check-skill-copy.mjs`), vérifie son déclenchement par un test de fumée qualitatif (catalogue complet actif, demandes pièges) et produit un rapport standard en 7 sections. |
 | **`kanban-tasks`** | [`skills/kanban-tasks/`](./skills/kanban-tasks/) | Gère un tableau Kanban Markdown local (un fichier `.md` par carte, compatible avec le format `KANBAN.md` d'Obsidian) : vues Kanban, Horizons et Frise, dépendances, pièces jointes, réglages de libellés et serveur web local `127.0.0.1` (`serve --open`), sans dépendance externe (bibliothèque standard Python 3). |
+| **`dot-delegation`** | [`skills/dot-delegation/`](./skills/dot-delegation/) | Prépare un travail à confier directement à Dot dans le cloud. Fournit des gabarits pour cadrer les accès, vérifier les livrables et la CI, et laisser la décision de publication à la personne. |
 | **`audit-contexte`** | [`skills/audit-contexte/`](./skills/audit-contexte/) | Audit en lecture seule, sans appel modèle ni dépendance (Node.js 18+), du contexte chargé automatiquement par Claude Code, OpenAI Codex et Antigravity : poids des règles et des descriptions de skills, phrases en double, skills citées mais absentes, copies désynchronisées, descriptions YAML cassées, serveurs MCP actifs partout, en-têtes qui empêchent la mise en cache du prompt, et empreinte SHA-256 pour comparer avant et après un nettoyage. |
 
 ---
@@ -25,6 +28,7 @@ Ce dépôt personnel publie le code source de sept **skills** (dossiers de consi
 | Utiliser une skill dans un assistant | L'assistant seul (Claude Code, OpenAI Codex, Antigravity ou Claude Desktop). Git pour les commandes de copie ci-dessous. |
 | `audit-contexte` | Node.js 18+ |
 | `kanban-tasks` | Python 3 (bibliothèque standard seulement) |
+| `dot-delegation` | Voir le [guide de démarrage](./skills/dot-delegation/references/guide.md) pour vérifier les accès nécessaires à chaque usage. |
 | `check-release.ps1` (`github-open-source-release`, `test-benchmark-audit`) | Windows PowerShell 5.1 ou PowerShell 7+, Git, Gitleaks dans le `PATH` (ou `GITLEAKS_PATH`). GitHub CLI (`gh`) seulement pour publier. |
 | Générer les archives Claude Desktop | Python 3 |
 | Lancer les tests du dépôt sous Windows | Git, Node.js (suite vérifiée avec 24.22.3), Python 3, PowerShell 7+ (`pwsh`), Windows PowerShell et Gitleaks préinstallé |
@@ -110,7 +114,7 @@ agy plugin install https://github.com/Melkyzedec/Toolbox
     /plugin install toolbox@melkyzedec-toolbox
     ```
 
-- **Copie directe du pack.** Depuis une copie de Toolbox, copiez les sept sous-dossiers de `skills/` dans le dossier de destination indiqué pour votre outil. Chaque skill doit y garder son propre dossier et son fichier `SKILL.md`.
+- **Copie directe du pack.** Depuis une copie de Toolbox, copiez les huit sous-dossiers de `skills/` dans le dossier de destination indiqué pour votre outil. Chaque skill doit y garder son propre dossier et son fichier `SKILL.md`.
 
 > Pour installer pour tous vos projets, remplacez `.agents/skills` par le dossier global de l'outil indiqué dans [Où copier une skill](#où-copier-une-skill).
 
@@ -119,12 +123,12 @@ agy plugin install https://github.com/Melkyzedec/Toolbox
 Copiez-collez ce prompt dans **Antigravity**, **Claude Code** ou **OpenAI Codex** :
 
 ```text
-Installe les 7 skills open source du dépôt https://github.com/Melkyzedec/Toolbox (`audit-contexte`, `github-open-source-release`, `kanban-tasks`, `mon-standard-skill`, `qa-hostile-tests`, `skill-audit-refonte`, `test-benchmark-audit`) en choisissant la méthode native adaptée à ton environnement :
+Installe les 8 skills open source du dépôt https://github.com/Melkyzedec/Toolbox (`audit-contexte`, `dot-delegation`, `github-open-source-release`, `kanban-tasks`, `mon-standard-skill`, `qa-hostile-tests`, `skill-audit-refonte`, `test-benchmark-audit`) en choisissant la méthode native adaptée à ton environnement :
 1. Si tu es Google Antigravity : vérifie/installe le plugin via `agy plugin install https://github.com/Melkyzedec/Toolbox` (ou copie `skills/*` dans `.agents/skills/` si le projet est local).
 2. Si tu es Claude Code : installe le plugin via `claude plugin install toolbox --marketplace Melkyzedec/Toolbox` (v2.1.292+, ou en deux étapes avec `claude plugin marketplace add Melkyzedec/Toolbox` puis `claude plugin install toolbox@melkyzedec-toolbox` ; ou copie `skills/*` dans `~/.claude/skills/`).
 3. Si tu es OpenAI Codex (ou pour un dépôt partagé) : clone en `--depth 1` dans un dossier temporaire nettoyé à la fin et copie `skills/*` dans `.agents/skills/` du projet, ou dans `~/.agents/skills/` pour tous les projets.
 N’exécute aucun script téléchargé à la volée et n’écris pas de chemin machine personnel en dur.
-Après l’installation, vérifie dans la copie installée ou dans le plugin installé que chacune des sept skills possède son `SKILL.md`. Dans le dossier installé de `audit-contexte`, vérifie aussi la présence de `scripts/audit-contexte.mjs` et de `scripts/toml-lite.mjs`. Indique les fichiers manquants, le cas échéant.
+Après l’installation, vérifie dans la copie installée ou dans le plugin installé que chacune des huit skills possède son `SKILL.md`. Dans le dossier installé de `audit-contexte`, vérifie aussi la présence de `scripts/audit-contexte.mjs` et de `scripts/toml-lite.mjs`. Indique les fichiers manquants, le cas échéant.
 ```
 
 ### Premier essai rapide (`kanban-tasks`)

@@ -84,12 +84,13 @@ class TestReadme(unittest.TestCase):
     def test_prerequisites_by_use(self):
         prereq = section("Prérequis par usage")
         for needle in ("audit-contexte", "Node.js 18", "kanban-tasks", "Python 3",
-                       "check-release.ps1", "Gitleaks", "PowerShell"):
+                       "check-release.ps1", "Gitleaks", "PowerShell", "dot-delegation"):
             self.assertIn(needle, prereq)
 
     def test_skill_table_without_internal_jargon(self):
         rows = [line for line in README.splitlines() if line.startswith("| **`")]
-        self.assertEqual(len(rows), 7)
+        self.assertEqual(len(rows), 8)
+        self.assertIn("`dot-delegation`", "\n".join(rows))
         for row in rows:
             for term in JARGON:
                 self.assertNotIn(term, row, row[:40])
