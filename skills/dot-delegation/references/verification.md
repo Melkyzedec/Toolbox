@@ -10,7 +10,7 @@
 
 ## Vérifier un lot
 
-1. **Lire le bilan** dans le fichier demandé, pas à l'écran. Comparer la liste des éléments traités, bloqués et écartés à la liste envoyée.
+1. **Lire le bilan** dans le fichier demandé, pas à l'écran. Comparer la liste des éléments traités, bloqués et écartés à la liste envoyée, et à l'export d'état du tableur s'il a été demandé. Un livrable recopié par l'orchestrateur doit être signalé dans le bilan.
 2. **Contrôler chaque livrable par script**, en lecture seule, depuis la copie locale de Drive si elle existe. Cela inclut sa présence, sa structure attendue (titre, sections dans l'ordre, champs obligatoires comme une date normalisée) et l'absence de livrable pour un élément bloqué. Le script n'affiche rien de sensible.
 3. **Lire un ou deux livrables au hasard** pour la qualité et la longueur, qui doit être proportionnée.
 4. **Trier les anomalies** : distinguer les écarts bénins signalés par Dot (arrondi d'une seconde, dernier segment coupé, mot mal reconnu dans des sous-titres) des vrais défauts (livrable manquant, section absente, écrasement, doublon).
@@ -44,6 +44,8 @@ Les cas suivants viennent du même relevé des **16 et 17 décembre 2026**, brie
 - Le blocage d'une adresse IP par YouTube peut aussi toucher les métadonnées (« prouvez que vous n'êtes pas un robot »). Pour un relevé ponctuel, comme des dates de publication, demander à Dot une lecture des pages dans son navigateur cloud, en lecture seule.
 - Un lot découpé en tranches égales peut être très déséquilibré : un sous-agent reçoit des heures de vidéo, un autre quelques minutes. Répartir par volume.
 - L'ordre d'une liste exportée, comme des favoris, peut suivre des passes d'extraction successives plutôt qu'un ordre global. Vérifier ce qu'il représente avant de choisir « le début » ou « la fin ».
+- **Relevé du 19 décembre 2026 (lot de cinq sous-agents) :** lister une grande branche de pages Space par pages de 100 a échoué ; la reprise par pages de 35 a réussi. Pour vérifier un doublon, regarder d'abord le tableur et le dossier Drive des livrables, et ne chercher dans Space que par petites pages (30).
+- **Même relevé :** un sous-agent a produit ses pages Space mais n'a pas pu écrire ses copies dans Drive ; l'orchestrateur Dot les a recopiées depuis Space. Prévoir cette recopie à l'identique dans la consigne, la faire noter dans le bilan, et interdire à l'orchestrateur de rédiger. Les copies recopiées passent les mêmes contrôles par script.
 - Une ancienne consigne de sous-délégation peut choisir une route différente. Relis les instructions et le panneau Appareils. Une ligne d'Activité ne prouve pas à elle seule une exécution Work : confronte les traces de lancement et les compteurs.
 
 ## À revérifier
