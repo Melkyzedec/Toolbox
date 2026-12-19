@@ -7,7 +7,7 @@ flowchart TD
     START["Personne : définit le besoin et la cible"]
     PREP["Orchestrateur : vérifie les accès et prépare le gabarit"]
     OK{"Envoi et périmètre autorisés ?"}
-    DOT["Dot : travaille directement en cloud, sans sous-délégation"]
+    DOT["Dot : travaille en cloud, directement ou par sous-agents bornés si autorisés"]
     FAIL["Arrêt : preuve manquante ou refus, consigner sans contourner"]
     OUT["Livrable : rapport Drive ou réponse en lecture seule"]
     CHECK["Orchestrateur : relit, contrôle SHA-256, rejoue en clone frais et vérifie la CI"]
@@ -25,8 +25,8 @@ flowchart TD
 
 | Transition | Contrôle humain |
 | :--- | :--- |
-| Préparer → envoyer | Accord explicite avant tout envoi de prompt ou changement de réglage par l'orchestrateur ; seules écritures nécessaires, point d'arrêt. |
-| Exécuter → remettre | Aucun secret ou accès au PC ; preuves, résultats manquants et limites déclarés. |
+| Préparer → envoyer | Accord explicite avant tout envoi par l'orchestrateur, une fois ou pour une catégorie de demandes convenue ; réglages, tâches planifiées et nouveaux usages toujours montrés avant ; seules écritures nécessaires, point d'arrêt. |
+| Exécuter → remettre | Aucun secret ou accès au PC ; sous-agents seulement s'ils sont autorisés et bornés ; bilan de lot écrit dans un fichier ; preuves, résultats manquants et limites déclarés. |
 | Remettre → décider | Rejeu indépendant ; checks liés au bon commit ; combinaison testée pour plusieurs PR. |
 | Décider → vérifier | Pas de fusion par Dot ; relire ce qui a effectivement été intégré. |
 
@@ -55,4 +55,4 @@ flowchart TD
     AGREE -->|"Refus ou sans réponse"| STOP
 ```
 
-Repères : [démarrage](guide.md), [gabarits](prompts.md), [vérification](verification.md).
+Repères : [démarrage](guide.md), [gabarits](prompts.md), [envoi](envoi.md), [vérification](verification.md).
